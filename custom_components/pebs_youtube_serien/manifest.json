@@ -1,0 +1,24 @@
+{
+  "domain": "pebs_youtube_serien",
+  "name": "peBs YouTube-Serien",
+  "after_dependencies": [
+    "androidtv_remote",
+    "cast"
+  ],
+  "codeowners": [
+    "@bryce2071"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "frontend",
+    "http",
+    "websocket_api"
+  ],
+  "documentation": "https://github.com/bryce2071/peBs-ha-youtube-serien",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/bryce2071/peBs-ha-youtube-serien/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "1.0.0"
+}

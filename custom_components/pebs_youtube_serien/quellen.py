@@ -1,0 +1,126 @@
+"""Folgenlisten über die offizielle YouTube Data API (kostenloser eigener Schlüssel)."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+import aiohttp
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+from . import logik
+from .const import API_URL
+
+MAX_SEITEN = 100  # 5000 Videos
+
+
+class QuellenFehler(Exception):
+    """YouTube hat nicht oder mit einem Fehler geantwortet. ``grund``: Kennung von YouTube."""
+
+    def __init__(self, text: str, grund: str = "") -> None:
+        super().__init__(text)
+        self.grund = grund
+
+
+TEXTE = {
+    "API_KEY_INVALID": "Der YouTube-Schlüssel ist ungültig.",
+    "accessNotConfigured": "Im Google-Projekt ist die „YouTube Data API v3“ noch nicht aktiviert.",
+    "SERVICE_DISABLED": "Im Google-Projekt ist die „YouTube Data API v3“ noch nicht aktiviert.",
+    "API_KEY_SERVICE_BLOCKED": "Der Schlüssel ist nicht für die „YouTube Data API v3“ freigegeben.",
+    "quotaExceeded": "Das Tageskontingent des YouTube-Schlüssels ist aufgebraucht – morgen geht es weiter.",
+    "ipRefererBlocked": "Der Schlüssel ist auf andere Adressen beschränkt.",
+    "playlistNotFound": "Playlist nicht gefunden oder privat.",
+}
+
+
+def _fehler(status: int, daten: Any) -> QuellenFehler:
+    fehler = daten.get("error") if isinstance(daten, dict) else None
+    fehler = fehler if isinstance(fehler, dict) else {}
+    gruende = [str(e.get("reason") or "") for k in ("details", "errors") for e in fehler.get(k) or []
+               if isinstance(e, dict)]
+    grund = next((g for g in gruende if g in TEXTE), next((g for g in gruende if g), ""))
+    return QuellenFehler(TEXTE.get(grund, f"YouTube antwortet mit Fehler {status}{f' ({grund})' if grund else ''}."),
+                         grund or str(status))
+
+
+class YouTube:
+    def __init__(self, hass: HomeAssistant, schluessel: str) -> None:
+        self._hass = hass
+        self._schluessel = schluessel
+
+    async def _holen(self, teil: str, **parameter: Any) -> dict[str, Any]:
+        sitzung = async_get_clientsession(self._hass)
+        try:
+            # Schlüssel im Kopf statt in der Adresse, damit er in keinem Protokoll landet
+            async with sitzung.get(f"{API_URL}/{teil}", params={k: str(v) for k, v in parameter.items()},
+                                   headers={"X-Goog-Api-Key": self._schluessel},
+                                   timeout=aiohttp.ClientTimeout(total=25)) as antwort:
+                try:
+                    daten = await antwort.json(content_type=None)
+                except ValueError:
+                    daten = {}
+                if antwort.status != 200:
+                    raise _fehler(antwort.status, daten)
+        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+            raise QuellenFehler(f"YouTube ist nicht erreichbar ({type(err).__name__}).") from err
+        return daten if isinstance(daten, dict) else {}
+
+    async def pruefen(self) -> None:
+        await self._holen("videoCategories", part="id", regionCode="DE")
+
+    async def quelle(self, art: str, wert: str) -> dict[str, Any]:
+        """Link auflösen → {art, kanal_id, playlist, name, bild}."""
+        if art == "video":
+            eintraege = (await self._holen("videos", part="snippet", id=wert)).get("items") or []
+            if not eintraege:
+                raise QuellenFehler("Dieses Video gibt es nicht (mehr) oder es ist privat.")
+            art, wert = "kanal", eintraege[0]["snippet"]["channelId"]
+        if art == "playlist":
+            eintraege = (await self._holen("playlists", part="snippet", id=wert, hl="de")).get("items") or []
+            if not eintraege:
+                raise QuellenFehler("Playlist nicht gefunden oder privat.", "playlistNotFound")
+            kopf = eintraege[0]["snippet"]
+            name = (kopf.get("localized") or {}).get("title") or kopf.get("title") or ""
+            return {"art": "playlist", "kanal_id": kopf.get("channelId") or "", "playlist": wert,
+                    "name": f"{kopf.get('channelTitle') or ''} – {name}".strip(" –"), "bild": _bild(kopf)}
+        filter_ = {"handle": "forHandle", "benutzer": "forUsername", "kanal": "id"}[art]
+        eintraege = (await self._holen("channels", part="snippet,contentDetails", **{filter_: wert})).get("items") or []
+        if not eintraege:
+            raise QuellenFehler("Diesen Kanal gibt es nicht.")
+        kanal = eintraege[0]
+        return {"art": "kanal", "kanal_id": kanal["id"], "name": kanal["snippet"].get("title") or "",
+                "playlist": kanal["contentDetails"]["relatedPlaylists"]["uploads"], "bild": _bild(kanal["snippet"])}
+
+    async def _liste(self, playlist: str) -> list[str]:
+        ids: list[str] = []
+        seite = ""
+        for _ in range(MAX_SEITEN):
+            mehr = {"pageToken": seite} if seite else {}
+            daten = await self._holen("playlistItems", part="contentDetails", playlistId=playlist, maxResults=50, **mehr)
+            ids += [str((e.get("contentDetails") or {}).get("videoId") or "") for e in daten.get("items") or []]
+            seite = str(daten.get("nextPageToken") or "")
+            if not seite:
+                break
+        return list(dict.fromkeys(i for i in ids if i))
+
+    async def folgen(self, quelle: dict[str, Any], reihenfolge: str) -> list[dict[str, Any]]:
+        ids = await self._liste(quelle["playlist"])
+        shorts: set[str] = set()
+        if quelle["art"] == "kanal":
+            try:  # Shorts-Liste des Kanals; gibt es sie nicht, zählt nur die Länge
+                shorts = set(await self._liste("UUSH" + quelle["kanal_id"][2:]))
+            except QuellenFehler as err:
+                if err.grund == "quotaExceeded":
+                    raise
+        folgen = []
+        for i in range(0, len(ids), 50):
+            daten = await self._holen("videos", part="snippet,contentDetails", id=",".join(ids[i:i + 50]), hl="de",
+                                      maxResults=50)
+            folgen += [f for v in daten.get("items") or [] if (f := logik.folge_aus(v, shorts))]
+        return logik.sortieren(folgen, reihenfolge, {v: n for n, v in enumerate(ids)})
+
+
+def _bild(kopf: dict[str, Any]) -> str:
+    bilder = kopf.get("thumbnails") or {}
+    return str((bilder.get("medium") or bilder.get("default") or {}).get("url") or "")

@@ -1,0 +1,35 @@
+# peBs YouTube-Serien
+
+YouTube-Kanäle und Playlists in Home Assistant der Reihe nach als Serie schauen: Link einfügen, die Liste beginnt mit der ältesten Folge, ein Tipp startet sie am Fernseher. Beim nächsten Mal geht es mit „Weiterschauen“ an derselben Stelle weiter.
+
+## Was die Karte kann
+
+- **Weiterschauen:** nächste oder angefangene Folge am Fernseher starten, auch wenn er noch aus ist
+- **Stelle merken:** wird alle 15 Sekunden mitgeschrieben; zu Ende gesehene Folgen werden abgehakt
+- **Mit der Fernbedienung gestartete Folgen** werden an Titel und Länge erkannt
+- **Serie zuschneiden:** Startfolge wählen, einzelne Folgen, Shorts oder Titel mit bestimmten Wörtern auslassen
+- **Auf diesem Gerät:** Folge an der gespeicherten Stelle in der YouTube-App des Handys öffnen
+
+## Voraussetzungen
+
+- Ein Fernseher mit Android TV oder Google TV, eingebunden über **Android TV Remote** (starten) und **Google Cast** (Stelle lesen)
+- Ein eigener kostenloser Schlüssel für die **YouTube Data API v3**; die Anleitung steht in den Einstellungen der Karte
+
+## Einrichten
+
+1. Repository im Marketplace als Integration hinzufügen, herunterladen, Home Assistant neu starten.
+2. Einstellungen → Geräte & Dienste → Integration hinzufügen → „peBs YouTube-Serien“.
+3. Karte `custom:pebs-youtube-serien-karte` auf ein Dashboard legen. Sie wird automatisch geladen.
+4. In der Karte über das Zahnrad Schlüssel, Serie und Fernseher eintragen.
+
+## Automationen
+
+- `button.pebs_youtube_serien_weiterschauen` startet die nächste Folge der zuletzt geschauten Serie.
+- `sensor.pebs_youtube_serien_naechste_folge` zeigt ihren Titel.
+- Aktionen: `abspielen`, `serie_hinzufuegen`, `serie_aendern`, `serie_entfernen`, `folge_aendern`, `aktualisieren`, `einstellungen`.
+
+## Grenzen
+
+- Die Stelle vom Handy kommt noch nicht von selbst zurück; sie lässt sich bei der Folge eintragen.
+- Es werden keine Videos oder Tonspuren heruntergeladen. Abgespielt wird immer in der YouTube-App.
+- Der Schlüssel liegt nur im Speicher von Home Assistant und wird nirgends wieder angezeigt.

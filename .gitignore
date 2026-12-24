@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.DS_Store
+.ruff_cache/
+.pytest_cache/
+node_modules/
+tests/beispiele/

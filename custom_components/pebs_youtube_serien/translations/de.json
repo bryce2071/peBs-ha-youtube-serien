@@ -1,0 +1,179 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "peBs YouTube-Serien",
+        "description": "Schlüssel, Serien und Fernseher stellst du danach in der Karte ein."
+      }
+    },
+    "abort": {
+      "already_configured": "Ist schon eingerichtet.",
+      "single_instance_allowed": "Ist schon eingerichtet."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "naechste_folge": {
+        "name": "Nächste Folge"
+      }
+    },
+    "button": {
+      "weiterschauen": {
+        "name": "Weiterschauen"
+      }
+    }
+  },
+  "selector": {
+    "reihenfolge": {
+      "options": {
+        "datum": "Älteste zuerst",
+        "playlist": "Wie in der Playlist",
+        "playlist_rueckwaerts": "Playlist rückwärts"
+      }
+    }
+  },
+  "services": {
+    "abspielen": {
+      "name": "Am Fernseher abspielen",
+      "description": "Startet eine Folge am Fernseher, ohne Angabe die nächste.",
+      "fields": {
+        "serie": {
+          "name": "Serie",
+          "description": "Kennung oder Name. Leer: die zuletzt geschaute Serie."
+        },
+        "folge": {
+          "name": "Folge",
+          "description": "Kennung des YouTube-Videos."
+        },
+        "von_vorn": {
+          "name": "Von vorn",
+          "description": "Nicht an der gespeicherten Stelle weitermachen."
+        }
+      }
+    },
+    "serie_hinzufuegen": {
+      "name": "Serie hinzufügen",
+      "description": "Legt zu einem YouTube-Link eine Serie an.",
+      "fields": {
+        "link": {
+          "name": "Link",
+          "description": "Kanal, Playlist oder Video."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Eigener Name der Serie."
+        },
+        "start_ab": {
+          "name": "Serienstart",
+          "description": "Kennung der Folge, mit der die Serie beginnt."
+        },
+        "reihenfolge": {
+          "name": "Reihenfolge",
+          "description": "Nach Datum (älteste zuerst), wie in der Playlist oder umgekehrt."
+        },
+        "shorts": {
+          "name": "Shorts zeigen",
+          "description": "Auch Shorts in die Liste aufnehmen."
+        },
+        "ohne_worte": {
+          "name": "Ohne Titelwörter",
+          "description": "Folgen mit diesen Wörtern im Titel überspringen, mit Komma getrennt."
+        }
+      }
+    },
+    "serie_aendern": {
+      "name": "Serie ändern",
+      "description": "Ändert Name, Serienstart, Reihenfolge und Filter.",
+      "fields": {
+        "serie": {
+          "name": "Serie",
+          "description": "Kennung oder Name. Leer: die zuletzt geschaute Serie."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Eigener Name der Serie."
+        },
+        "start_ab": {
+          "name": "Serienstart",
+          "description": "Kennung der Folge, mit der die Serie beginnt."
+        },
+        "reihenfolge": {
+          "name": "Reihenfolge",
+          "description": "Nach Datum (älteste zuerst), wie in der Playlist oder umgekehrt."
+        },
+        "shorts": {
+          "name": "Shorts zeigen",
+          "description": "Auch Shorts in die Liste aufnehmen."
+        },
+        "ohne_worte": {
+          "name": "Ohne Titelwörter",
+          "description": "Folgen mit diesen Wörtern im Titel überspringen, mit Komma getrennt."
+        }
+      }
+    },
+    "serie_entfernen": {
+      "name": "Serie entfernen",
+      "description": "Entfernt eine Serie mit ihrem Stand.",
+      "fields": {
+        "serie": {
+          "name": "Serie",
+          "description": "Kennung oder Name. Leer: die zuletzt geschaute Serie."
+        }
+      }
+    },
+    "folge_aendern": {
+      "name": "Folge ändern",
+      "description": "Hakt eine Folge ab, setzt die Stelle oder überspringt sie.",
+      "fields": {
+        "serie": {
+          "name": "Serie",
+          "description": "Kennung oder Name. Leer: die zuletzt geschaute Serie."
+        },
+        "folge": {
+          "name": "Folge",
+          "description": "Kennung des YouTube-Videos."
+        },
+        "gesehen": {
+          "name": "Gesehen",
+          "description": "Gesehen oder wieder offen."
+        },
+        "stelle": {
+          "name": "Stelle",
+          "description": "Minuten:Sekunden."
+        },
+        "uebersprungen": {
+          "name": "Überspringen",
+          "description": "Aus der Serie herausnehmen."
+        },
+        "bis_hier_gesehen": {
+          "name": "Bis hier gesehen",
+          "description": "Diese und alle früheren Folgen abhaken."
+        }
+      }
+    },
+    "aktualisieren": {
+      "name": "Aktualisieren",
+      "description": "Holt die Folgenlisten neu.",
+      "fields": {
+        "serie": {
+          "name": "Serie",
+          "description": "Kennung oder Name. Leer: die zuletzt geschaute Serie."
+        }
+      }
+    },
+    "einstellungen": {
+      "name": "Einstellungen",
+      "description": "Legt den Fernseher fest.",
+      "fields": {
+        "tv_start": {
+          "name": "Fernseher zum Starten",
+          "description": "Aus der Integration Android TV Remote."
+        },
+        "tv_status": {
+          "name": "Fernseher für die Stelle",
+          "description": "Aus der Integration Google Cast."
+        }
+      }
+    }
+  }
+}

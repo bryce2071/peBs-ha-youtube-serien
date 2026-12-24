@@ -1,0 +1,108 @@
+abspielen:
+  fields:
+    serie:
+      selector:
+        text: {}
+    folge:
+      selector:
+        text: {}
+    von_vorn:
+      selector:
+        boolean: {}
+serie_hinzufuegen:
+  fields:
+    link:
+      required: true
+      selector:
+        text: {}
+    name:
+      selector:
+        text: {}
+    start_ab:
+      selector:
+        text: {}
+    reihenfolge:
+      selector:
+        select:
+          options:
+          - datum
+          - playlist
+          - playlist_rueckwaerts
+          translation_key: reihenfolge
+    shorts:
+      selector:
+        boolean: {}
+    ohne_worte:
+      selector:
+        text: {}
+serie_aendern:
+  fields:
+    serie:
+      selector:
+        text: {}
+    name:
+      selector:
+        text: {}
+    start_ab:
+      selector:
+        text: {}
+    reihenfolge:
+      selector:
+        select:
+          options:
+          - datum
+          - playlist
+          - playlist_rueckwaerts
+          translation_key: reihenfolge
+    shorts:
+      selector:
+        boolean: {}
+    ohne_worte:
+      selector:
+        text: {}
+serie_entfernen:
+  fields:
+    serie:
+      required: true
+      selector:
+        text: {}
+folge_aendern:
+  fields:
+    serie:
+      selector:
+        text: {}
+    folge:
+      required: true
+      selector:
+        text: {}
+    gesehen:
+      selector:
+        boolean: {}
+    stelle:
+      selector:
+        text: {}
+    uebersprungen:
+      selector:
+        boolean: {}
+    bis_hier_gesehen:
+      selector:
+        boolean: {}
+aktualisieren:
+  fields:
+    serie:
+      selector:
+        text: {}
+einstellungen:
+  fields:
+    tv_start:
+      selector:
+        entity:
+          filter:
+            integration: androidtv_remote
+            domain: media_player
+    tv_status:
+      selector:
+        entity:
+          filter:
+            integration: cast
+            domain: media_player

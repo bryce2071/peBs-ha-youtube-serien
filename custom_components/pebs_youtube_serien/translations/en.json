@@ -1,0 +1,179 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "peBs YouTube-Serien",
+        "description": "You set the key, series and TV in the card afterwards."
+      }
+    },
+    "abort": {
+      "already_configured": "Already configured.",
+      "single_instance_allowed": "Already configured."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "naechste_folge": {
+        "name": "Next episode"
+      }
+    },
+    "button": {
+      "weiterschauen": {
+        "name": "Continue watching"
+      }
+    }
+  },
+  "selector": {
+    "reihenfolge": {
+      "options": {
+        "datum": "Oldest first",
+        "playlist": "As in the playlist",
+        "playlist_rueckwaerts": "Playlist reversed"
+      }
+    }
+  },
+  "services": {
+    "abspielen": {
+      "name": "Play on TV",
+      "description": "Starts an episode on the TV, by default the next one.",
+      "fields": {
+        "serie": {
+          "name": "Series",
+          "description": "ID or name. Empty: the series watched last."
+        },
+        "folge": {
+          "name": "Episode",
+          "description": "ID of the YouTube video."
+        },
+        "von_vorn": {
+          "name": "From the beginning",
+          "description": "Do not continue at the saved position."
+        }
+      }
+    },
+    "serie_hinzufuegen": {
+      "name": "Add series",
+      "description": "Creates a series from a YouTube link.",
+      "fields": {
+        "link": {
+          "name": "Link",
+          "description": "Channel, playlist or video."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Your own name for the series."
+        },
+        "start_ab": {
+          "name": "Start of series",
+          "description": "ID of the episode the series starts with."
+        },
+        "reihenfolge": {
+          "name": "Order",
+          "description": "By date (oldest first), as in the playlist or reversed."
+        },
+        "shorts": {
+          "name": "Show Shorts",
+          "description": "Include Shorts in the list."
+        },
+        "ohne_worte": {
+          "name": "Without title words",
+          "description": "Skip episodes with these words in the title, separated by commas."
+        }
+      }
+    },
+    "serie_aendern": {
+      "name": "Change series",
+      "description": "Changes name, start, order and filters.",
+      "fields": {
+        "serie": {
+          "name": "Series",
+          "description": "ID or name. Empty: the series watched last."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Your own name for the series."
+        },
+        "start_ab": {
+          "name": "Start of series",
+          "description": "ID of the episode the series starts with."
+        },
+        "reihenfolge": {
+          "name": "Order",
+          "description": "By date (oldest first), as in the playlist or reversed."
+        },
+        "shorts": {
+          "name": "Show Shorts",
+          "description": "Include Shorts in the list."
+        },
+        "ohne_worte": {
+          "name": "Without title words",
+          "description": "Skip episodes with these words in the title, separated by commas."
+        }
+      }
+    },
+    "serie_entfernen": {
+      "name": "Remove series",
+      "description": "Removes a series and its progress.",
+      "fields": {
+        "serie": {
+          "name": "Series",
+          "description": "ID or name. Empty: the series watched last."
+        }
+      }
+    },
+    "folge_aendern": {
+      "name": "Change episode",
+      "description": "Marks an episode as watched, sets the position or skips it.",
+      "fields": {
+        "serie": {
+          "name": "Series",
+          "description": "ID or name. Empty: the series watched last."
+        },
+        "folge": {
+          "name": "Episode",
+          "description": "ID of the YouTube video."
+        },
+        "gesehen": {
+          "name": "Watched",
+          "description": "Watched or open again."
+        },
+        "stelle": {
+          "name": "Position",
+          "description": "Minutes:seconds."
+        },
+        "uebersprungen": {
+          "name": "Skip",
+          "description": "Take it out of the series."
+        },
+        "bis_hier_gesehen": {
+          "name": "Watched up to here",
+          "description": "Mark this and all earlier episodes as watched."
+        }
+      }
+    },
+    "aktualisieren": {
+      "name": "Refresh",
+      "description": "Fetches the episode lists again.",
+      "fields": {
+        "serie": {
+          "name": "Series",
+          "description": "ID or name. Empty: the series watched last."
+        }
+      }
+    },
+    "einstellungen": {
+      "name": "Settings",
+      "description": "Sets the TV.",
+      "fields": {
+        "tv_start": {
+          "name": "TV for starting",
+          "description": "From the Android TV Remote integration."
+        },
+        "tv_status": {
+          "name": "TV for the position",
+          "description": "From the Google Cast integration."
+        }
+      }
+    }
+  }
+}
