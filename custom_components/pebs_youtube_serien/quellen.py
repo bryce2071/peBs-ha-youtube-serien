@@ -12,7 +12,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from . import logik
 from .const import API_URL
 
-MAX_SEITEN = 100  # 5000 Videos
+MAX_SEITEN = 400  # 20.000 Videos – mehr gibt YouTube je Liste nicht heraus
 
 
 class QuellenFehler(Exception):
@@ -118,7 +118,10 @@ class YouTube:
             daten = await self._holen("videos", part="snippet,contentDetails", id=",".join(ids[i:i + 50]), hl="de",
                                       maxResults=50)
             folgen += [f for v in daten.get("items") or [] if (f := logik.folge_aus(v, shorts))]
-        return logik.sortieren(folgen, reihenfolge, {v: n for n, v in enumerate(ids)})
+        plaetze = {v: n for n, v in enumerate(ids)}
+        for f in folgen:
+            f["platz"] = plaetze.get(f["id"], len(ids))
+        return logik.sortieren(folgen, reihenfolge)
 
 
 def _bild(kopf: dict[str, Any]) -> str:

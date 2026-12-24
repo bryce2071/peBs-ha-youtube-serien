@@ -5,7 +5,7 @@
  * Daten über den Websocket-Befehl pebs_youtube_serien/daten, Änderungen über …/abonnieren, Aktionen über die Dienste.
  * Optionen: serie (Name oder Kennung, zeigt nur diese), titel.
  */
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
 const DOMAIN = "pebs_youtube_serien";
 const HERKUNFT = "peBs YouTube-Serien";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -17,7 +17,9 @@ const zeit = (sek) => {
 const datum = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" }); };
 const bild = (id) => `https://i.ytimg.com/vi/${encodeURIComponent(id)}/mqdefault.jpg`;
 const ytLink = (f, vonVorn) => `https://www.youtube.com/watch?v=${encodeURIComponent(f.id)}${f.stelle && !vonVorn ? `&t=${f.stelle}s` : ""}`;
-const REIHENFOLGE = { datum: "Älteste zuerst (Datum)", playlist: "Wie in der Playlist", playlist_rueckwaerts: "Playlist rückwärts" };
+const REIHENFOLGE = { datum: "Älteste zuerst", datum_neu: "Neueste zuerst", playlist: "Wie in der Playlist", playlist_rueckwaerts: "Playlist rückwärts" };
+// Kanäle haben nur die Reihenfolge nach Datum, Playlists auch ihre eigene
+const reihenfolgen = (s) => Object.entries(REIHENFOLGE).filter(([id]) => s.art !== "kanal" || id.startsWith("datum"));
 
 // ------------------------------------------------------------------ Position halten (gleich in allen peBs-Karten)
 // Was man antippt, bleibt beim Neuzeichnen der Karte genau an seiner Stelle auf dem Bildschirm – auch wenn sie kurz
@@ -1477,10 +1479,20 @@ class PebsYoutubeSerienKarte extends HTMLElement {
 
   _abonnieren() {
     if (!this._hass?.connection || this._abo) return;
-    this._abo = this._hass.connection.subscribeMessage(() => {
+    this._abo = this._hass.connection.subscribeMessage((e) => {
+      if (e && "laeuft" in e) { this._stelle(e.laeuft); return; }
       clearTimeout(this._neuUhr);
       this._neuUhr = setTimeout(() => this._laden(), 300);
     }, { type: `${DOMAIN}/abonnieren` }).catch(() => { this._abo = null; });
+  }
+
+  /* Nur die laufende Stelle hat sich geändert – ohne die ganze Folgenliste neu zu holen */
+  _stelle(l) {
+    if (!this._d) return;
+    this._d.laeuft = l;
+    const f = l && this._d.serien.find((s) => s.id === l.serie)?.folgen.find((x) => x.id === l.folge);
+    if (f && !f.gesehen && l.stelle >= f.stelle) { f.stelle = l.stelle; f.geschaetzt = l.geschaetzt; }
+    this._render();
   }
 
   async _dienst(name, daten = {}) {
@@ -1582,7 +1594,8 @@ class PebsYoutubeSerienKarte extends HTMLElement {
     const weg = s.folgen.filter((f) => f.weg).length;
     const knopf = (id, text) => `<button type="button" class="chip${this._filter === id ? " an" : ""}" data-aktion="filter" data-wert="${id}">${text}</button>`;
     return `<div class="leiste"><div class="chips">${knopf("offen", `Offen ${s.anzahl - s.gesehen}`)}${knopf("gesehen", `Gesehen ${s.gesehen}`)}${weg ? knopf("weg", `Ausgelassen ${weg}`) : ""}</div>
-      <input id="suche" type="search" placeholder="Folge suchen" aria-label="Folge suchen" value="${esc(this._suche)}"></div>`;
+      <input id="suche" type="search" placeholder="Folge suchen" aria-label="Folge suchen" value="${esc(this._suche)}"></div>
+      <div class="chips sortieren"><span><ha-icon icon="mdi:sort"></ha-icon>Sortieren</span>${reihenfolgen(s).map(([id, text]) => `<button type="button" class="chip${s.reihenfolge === id ? " an" : ""}" data-aktion="sortieren" data-serie="${esc(s.id)}" data-wert="${id}" aria-pressed="${s.reihenfolge === id}">${text}</button>`).join("")}</div>`;
   }
 
   _liste(s) {
@@ -1595,7 +1608,7 @@ class PebsYoutubeSerienKarte extends HTMLElement {
     }
     const such = norm(this._suche.trim());
     const alle = s.folgen.filter((f) => (this._filter === "weg" ? f.weg : !f.weg && f.gesehen === (this._filter === "gesehen")) && (!such || norm(f.titel).includes(such)));
-    if (this._filter === "gesehen") alle.reverse();
+    if (this._filter === "gesehen" && s.reihenfolge !== "datum_neu") alle.reverse(); // zuletzt Gesehenes nach oben
     if (!alle.length) return `<p class="leise">${such ? "Keine passende Folge." : "Hier ist nichts."}</p>`;
     const mehr = alle.length - this._anzahl;
     return `<div class="folgen">${alle.slice(0, this._anzahl).map((f) => this._zeile(s, f)).join("")}</div>${mehr > 0 ? `<div class="knoepfe mitte"><button type="button" class="knopf flach klein" data-aktion="mehr">${Math.min(mehr, 50)} weitere zeigen (noch ${mehr})</button></div>` : ""}`;
@@ -1613,7 +1626,7 @@ class PebsYoutubeSerienKarte extends HTMLElement {
     const knopf = (daten, icon, text) => `<button type="button" class="knopf flach klein" data-aktion="folge" data-serie="${esc(s.id)}" data-folge="${esc(f.id)}" ${daten}><ha-icon icon="${icon}"></ha-icon><span>${text}</span></button>`;
     return `<div class="details">${this._startKnoepfe(s, f)}<div class="knoepfe">
       ${f.weg ? knopf(`data-feld-name="uebersprungen" data-wert="0"`, "mdi:playlist-plus", "In die Serie aufnehmen") : `${knopf(`data-feld-name="gesehen" data-wert="${f.gesehen ? 0 : 1}"`, f.gesehen ? "mdi:eye-off-outline" : "mdi:check", f.gesehen ? "Wieder offen" : "Gesehen")}
-      ${f.gesehen ? "" : knopf(`data-feld-name="bis_hier_gesehen" data-wert="1"`, "mdi:check-all", "Bis hier alles gesehen")}
+      ${f.gesehen ? "" : knopf(`data-feld-name="bis_hier_gesehen" data-wert="1"`, "mdi:check-all", s.reihenfolge === "datum_neu" ? "Diese und ältere gesehen" : "Bis hier alles gesehen")}
       ${knopf(`data-feld-name="uebersprungen" data-wert="1"`, "mdi:playlist-remove", "Auslassen")}`}
       ${s.start_ab === f.id ? "" : `<button type="button" class="knopf flach klein" data-aktion="serienstart" data-serie="${esc(s.id)}" data-folge="${esc(f.id)}"><ha-icon icon="mdi:flag-outline"></ha-icon><span>Serie beginnt hier</span></button>`}</div>
       <div class="stelle"><label>Aufgehört bei <input type="text" inputmode="text" size="7" data-feld="stelle-${esc(f.id)}" data-start="${f.stelle ? zeit(f.stelle) : ""}" value="${f.stelle ? zeit(f.stelle) : ""}" placeholder="12:34"></label>
@@ -1636,7 +1649,7 @@ class PebsYoutubeSerienKarte extends HTMLElement {
       <li>Den Schlüssel kopieren, oben einfügen und speichern.</li></ol></details></section>`;
     const serien = d.serien.map((s) => `<details class="serie" ${offen(`serie-${s.id}`)}><summary>${esc(s.name || s.link)} <small>${s.folgen.length ? `${s.anzahl} Folgen` : "wartet auf den Schlüssel"}</small></summary>
       <label>Name ${feld(`name-${s.id}`, s.name)}</label>
-      <label>Reihenfolge ${wahl(`reihenfolge-${s.id}`, s.reihenfolge, Object.entries(REIHENFOLGE))}</label>
+      <label>Reihenfolge ${wahl(`reihenfolge-${s.id}`, s.reihenfolge, reihenfolgen(s))}</label>
       <label>Serie beginnt mit ${wahl(`start_ab-${s.id}`, s.start_ab, s.folgen.length ? s.folgen.map((f) => [f.id, f.titel]) : s.start_ab ? [[s.start_ab, "gewählte Folge"]] : [], "der ersten Folge")}</label>
       <label>Auslassen, wenn im Titel steht ${feld(`ohne_worte-${s.id}`, s.ohne_worte.join(", "), `placeholder="z. B. Trailer, Umbau"`)}</label>
       <label class="haken"><input type="checkbox" data-feld="shorts-${esc(s.id)}" data-start="${s.shorts}"${s.shorts ? " checked" : ""}> Shorts mitzählen</label>
@@ -1658,7 +1671,8 @@ class PebsYoutubeSerienKarte extends HTMLElement {
       <li>Auch Folgen, die du mit der Fernbedienung startest, werden an Titel und Länge erkannt.</li>
       <li>„ca.“ heißt: Der Fernseher hat die Stelle nicht gemeldet, sie ist aus der Laufzeit geschätzt.</li></ul>`)
       + e("liste", "Reihenfolge, Serienstart und Auslassen", `<ul>
-      <li>Folgen stehen nach Datum, die älteste zuerst. Bei Playlists geht auch deren eigene Reihenfolge (Einstellungen → Serie).</li>
+      <li><b>Sortieren (neu in 1.1):</b> Über der Liste stellst du für jede Serie „Älteste zuerst“ oder „Neueste zuerst“ ein, bei Playlists auch deren eigene Reihenfolge. Die Auswahl bleibt gespeichert.</li>
+      <li>Die nächste Folge richtet sich danach: bei „Älteste zuerst“ die Folge nach der zuletzt gesehenen, bei „Neueste zuerst“ immer die neueste offene. Die Folgennummern zählen in beiden Fällen ab der ältesten.</li>
       <li>Folge antippen: starten, abhaken, „Bis hier alles gesehen“, auslassen, Stelle von Hand setzen oder „Serie beginnt hier“ – alles davor wird dann ausgelassen.</li>
       <li>Ausgelassenes steht unter „Ausgelassen“ und lässt sich dort wieder aufnehmen. Neue Folgen kommen zweimal am Tag dazu.</li></ul>`)
       + e("geraet", "Auf dem Handy oder im Auto", `<p>„Auf diesem Gerät“ öffnet die Folge an der gespeicherten Stelle in der YouTube-App. Mit YouTube Premium läuft der Ton auch bei ausgeschaltetem Bildschirm weiter, im Auto über Bluetooth.</p><p>Die Stelle vom Handy kommt noch nicht von selbst zurück. Trage sie bei der Folge unter „Aufgehört bei“ ein.</p>`)
@@ -1685,7 +1699,11 @@ class PebsYoutubeSerienKarte extends HTMLElement {
     if (a === "tab") { this._tab = this._tab === "folgen" ? "einstellungen" : "folgen"; this._render(); }
     else if (a === "serie") { this._wahl = serie; this._anzahl = 25; this._auf = ""; this._render(); }
     else if (a === "filter") { this._filter = el.dataset.wert; this._anzahl = 25; this._render(); }
-    else if (a === "mehr") { this._anzahl += 50; this._render(); }
+    else if (a === "sortieren") {
+      if (this._serie()?.reihenfolge === el.dataset.wert) return;
+      this._anzahl = 25;
+      this._sp.speichern(el, () => this._dienst("serie_aendern", { serie, reihenfolge: el.dataset.wert }), { laeuft: "Wird sortiert …", ok: "✓ Sortiert", fehler: "✗ Nicht sortiert" });
+    } else if (a === "mehr") { this._anzahl += 50; this._render(); }
     else if (a === "auf") { this._auf = this._auf === folge ? "" : folge; this._render(); }
     else if (a === "aktualisieren") ak.aktualisieren(el, async () => { const r = await this._dienst("aktualisieren"); return r.fehler?.length ? r.fehler.join("; ") : true; });
     else if (a === "start") ak.aktualisieren(el, () => this._dienst("abspielen", { serie, folge, von_vorn: !!el.dataset.vorn }), { laeuft: "Fernseher startet …", ok: "Gestartet", fehler: "Nicht gestartet" });
@@ -1748,6 +1766,7 @@ class PebsYoutubeSerienKarte extends HTMLElement {
       .balken { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(255,255,255,.45); } .balken span { display: block; height: 100%; background: var(--akzent); }
       .leiste { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
       input:not([type=checkbox]), select { font: inherit; color: var(--ink); background: var(--card-background-color, transparent); border: 1px solid var(--rand); border-radius: 8px; padding: 8px 9px; min-width: 0; box-sizing: border-box; }
+      .sortieren { align-items: center; } .sortieren > span { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--ink2); } .sortieren ha-icon { --mdc-icon-size: 17px; }
       #suche { flex: 1 1 160px; max-width: 280px; }
       .folge { border-bottom: 1px solid var(--rand); } .folge.auf { background: var(--wash); border-radius: 10px; }
       .zeile { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: left; padding: 8px 4px; cursor: pointer; } .zeile > ha-icon { flex: none; color: var(--ink2); } .fertig .zeile > ha-icon { color: var(--gut); } .fertig img { opacity: .55; }

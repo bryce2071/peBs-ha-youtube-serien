@@ -27,6 +27,7 @@
     "reihenfolge": {
       "options": {
         "datum": "Älteste zuerst",
+        "datum_neu": "Neueste zuerst",
         "playlist": "Wie in der Playlist",
         "playlist_rueckwaerts": "Playlist rückwärts"
       }
@@ -69,7 +70,7 @@
         },
         "reihenfolge": {
           "name": "Reihenfolge",
-          "description": "Nach Datum (älteste zuerst), wie in der Playlist oder umgekehrt."
+          "description": "Nach Datum (älteste oder neueste zuerst), bei Playlists auch deren eigene Reihenfolge."
         },
         "shorts": {
           "name": "Shorts zeigen",
@@ -99,7 +100,7 @@
         },
         "reihenfolge": {
           "name": "Reihenfolge",
-          "description": "Nach Datum (älteste zuerst), wie in der Playlist oder umgekehrt."
+          "description": "Nach Datum (älteste oder neueste zuerst), bei Playlists auch deren eigene Reihenfolge."
         },
         "shorts": {
           "name": "Shorts zeigen",

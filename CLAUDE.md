@@ -17,6 +17,7 @@
 - `kern.py`: Speicher, Dienste, Start am TV (`androidtv_remote`, `play_media` mit Link und `&t=`), Mitschreiben über die Cast-Entität desselben TV.
 - Der TV meldet bei der YouTube-App keine Video-Kennung, nur Titel, Länge und Status. Deshalb `logik.passt` und `_andere_folge`. Springt der TV beim Start nicht zur Stelle, spult `_springen` einmal nach.
 - `Sitzung.ziel` schützt die gespeicherte Stelle, solange der TV nach dem Start noch weiter vorn ist.
+- Folgenlisten können Tausende Einträge haben: Während der Wiedergabe geht nur `SIGNAL_STELLE` (laufende Stelle) an die Karte, die ganze Ansicht (`SIGNAL_NEU`) nur bei echten Änderungen.
 - Karte: gemeinsame peBs-Bausteine (Position, Speichern, Aktualisieren, ✕, Markieren) unverändert aus den anderen Karten übernehmen. Neue Funktionen in `_erklaerungen` zugeklappt beschreiben.
 - Der YouTube-Schlüssel geht nur über den Websocket-Befehl `schluessel` (Admins) und liegt in einem eigenen Store.
 

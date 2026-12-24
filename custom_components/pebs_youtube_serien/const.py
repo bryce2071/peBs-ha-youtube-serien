@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_youtube_serien"
 NAME = "peBs YouTube-Serien"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 SPEICHER_SCHLUESSEL = f"{DOMAIN}.daten"
 SPEICHER_ZUGANG = f"{DOMAIN}.zugang"  # YouTube-Schlüssel – getrennt von den Daten, nie in der Ansicht
@@ -15,6 +15,7 @@ KARTE_DATEI = "pebs-youtube-serien-karte.js"
 KARTE_URL = f"{STATIC_URL}/{KARTE_DATEI}?v={VERSION}"
 
 SIGNAL_NEU = f"{DOMAIN}_neu"
+SIGNAL_STELLE = f"{DOMAIN}_stelle"  # nur die laufende Stelle hat sich geändert
 WS_DATEN = f"{DOMAIN}/daten"
 WS_ABO = f"{DOMAIN}/abonnieren"
 WS_SCHLUESSEL = f"{DOMAIN}/schluessel"  # bewusst kein Dienst: Dienstaufrufe stehen im Ereignisverlauf

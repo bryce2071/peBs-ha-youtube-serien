@@ -26,6 +26,7 @@ serie_hinzufuegen:
         select:
           options:
           - datum
+          - datum_neu
           - playlist
           - playlist_rueckwaerts
           translation_key: reihenfolge
@@ -51,6 +52,7 @@ serie_aendern:
         select:
           options:
           - datum
+          - datum_neu
           - playlist
           - playlist_rueckwaerts
           translation_key: reihenfolge

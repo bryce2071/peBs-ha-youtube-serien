@@ -27,6 +27,7 @@
     "reihenfolge": {
       "options": {
         "datum": "Oldest first",
+        "datum_neu": "Newest first",
         "playlist": "As in the playlist",
         "playlist_rueckwaerts": "Playlist reversed"
       }
@@ -69,7 +70,7 @@
         },
         "reihenfolge": {
           "name": "Order",
-          "description": "By date (oldest first), as in the playlist or reversed."
+          "description": "By date (oldest or newest first); for playlists also their own order."
         },
         "shorts": {
           "name": "Show Shorts",
@@ -99,7 +100,7 @@
         },
         "reihenfolge": {
           "name": "Order",
-          "description": "By date (oldest first), as in the playlist or reversed."
+          "description": "By date (oldest or newest first); for playlists also their own order."
         },
         "shorts": {
           "name": "Show Shorts",

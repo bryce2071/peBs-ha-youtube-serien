@@ -30,6 +30,7 @@ from .const import (
     KARTE_URL,
     NAME,
     SIGNAL_NEU,
+    SIGNAL_STELLE,
     SPEICHER_SCHLUESSEL,
     SPEICHER_VERSION,
     SPEICHER_ZUGANG,
@@ -100,7 +101,19 @@ def ws_abonnieren(hass: HomeAssistant, connection: websocket_api.ActiveConnectio
     def neu() -> None:
         connection.send_message(websocket_api.event_message(msg["id"], {"neu": True}))
 
-    connection.subscriptions[msg["id"]] = async_dispatcher_connect(hass, SIGNAL_NEU, neu)
+    @callback
+    def stelle() -> None:
+        if kern := _geladen(hass):
+            connection.send_message(websocket_api.event_message(msg["id"], {"laeuft": kern.laeuft}))
+
+    abmelden = [async_dispatcher_connect(hass, SIGNAL_NEU, neu), async_dispatcher_connect(hass, SIGNAL_STELLE, stelle)]
+
+    @callback
+    def alle_abmelden() -> None:
+        for ab in abmelden:
+            ab()
+
+    connection.subscriptions[msg["id"]] = alle_abmelden
     connection.send_result(msg["id"])
 
 

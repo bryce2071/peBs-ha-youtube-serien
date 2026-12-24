@@ -137,3 +137,26 @@ def test_folge_von_hand(hass):
         assert k.ansicht["serien"][0]["naechste"] == vid(7)
 
     lauf(ablauf())
+
+
+def test_sortieren(hass):
+    async def ablauf():
+        k = await bauen(hass)
+        await k.async_dienst("serie_hinzufuegen", {"link": "@test1", "start_ab": vid(3)})
+        vorher = len(hass.netz.abrufe)
+        await k.async_dienst("serie_aendern", {"reihenfolge": "datum_neu"})
+        assert len(hass.netz.abrufe) == vorher  # ohne neuen Abruf
+        s = k.ansicht["serien"][0]
+        assert s["folgen"][0]["id"] == s["naechste"] == vid(60)
+        assert s["folgen"][0]["nr"] == s["anzahl"] == 57 and folge(k, 3)["nr"] == 1
+        assert folge(k, 2)["weg"] == "vor dem Serienstart" and not folge(k, 60)["weg"]
+        await k.async_dienst("folge_aendern", {"folge": vid(60), "gesehen": True})
+        assert k.ansicht["serien"][0]["naechste"] == vid(59)
+        await k.async_dienst("folge_aendern", {"folge": vid(10), "bis_hier_gesehen": True})
+        assert folge(k, 9)["gesehen"] and not folge(k, 11)["gesehen"]
+        # Kanal mit alter Einstellung aus 1.0
+        await k.async_dienst("serie_aendern", {"reihenfolge": "playlist_rueckwaerts"})
+        s = k.ansicht["serien"][0]
+        assert s["reihenfolge"] == "datum" and s["folgen"][0]["id"] == vid(1)
+
+    lauf(ablauf())

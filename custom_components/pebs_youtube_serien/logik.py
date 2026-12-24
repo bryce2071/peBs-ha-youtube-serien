@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 KANAL_ID = re.compile(r"UC[A-Za-z0-9_-]{22}")
-REIHENFOLGEN = ("datum", "playlist", "playlist_rueckwaerts")
+REIHENFOLGEN = ("datum", "datum_neu", "playlist", "playlist_rueckwaerts")
 SHORT_SEKUNDEN = 60
 
 
@@ -94,11 +94,17 @@ def folge_aus(video: dict[str, Any], shorts: set[str]) -> dict[str, Any] | None:
             "dauer": dauer, "short": vid in shorts or dauer <= SHORT_SEKUNDEN}
 
 
-def sortieren(folgen: Iterable[dict[str, Any]], reihenfolge: str, plaetze: dict[str, int]) -> list[dict[str, Any]]:
-    liste = list(folgen)
+def sortieren(folgen: Iterable[dict[str, Any]], reihenfolge: str) -> list[dict[str, Any]]:
     if reihenfolge in ("playlist", "playlist_rueckwaerts"):
-        return sorted(liste, key=lambda f: plaetze.get(f["id"], 10**6), reverse=reihenfolge != "playlist")
-    return sorted(liste, key=lambda f: (f["datum"], f["id"]))
+        return sorted(folgen, key=lambda f: f.get("platz", 10**6), reverse=reihenfolge != "playlist")
+    return sorted(folgen, key=lambda f: (f["datum"], f["id"]), reverse=reihenfolge == "datum_neu")
+
+
+def reihenfolge_fuer(art: str, reihenfolge: str) -> str:
+    """Kanäle haben nur die Reihenfolge nach Datum (ihre Upload-Liste beginnt mit dem neuesten Video)."""
+    if art == "kanal":
+        return {"playlist": "datum_neu", "playlist_rueckwaerts": "datum"}.get(reihenfolge, reihenfolge)
+    return reihenfolge
 
 
 def fertig_ab(dauer: float) -> float:
@@ -108,11 +114,16 @@ def fertig_ab(dauer: float) -> float:
 
 def serie_ansicht(serie: dict[str, Any]) -> dict[str, Any]:
     """Folgen mit Stand und die nächste Folge. „Nächste“: zuletzt angefangene, sonst die erste offene nach der
-    zuletzt gesehenen, sonst die erste offene."""
+    zuletzt gesehenen, sonst die erste offene. Bei „Neueste zuerst“: die neueste offene.
+
+    Nummern und Serienstart zählen immer ab der ältesten Folge, auch bei „Neueste zuerst“."""
+    neu_zuerst = serie.get("reihenfolge") == "datum_neu"
     stand = serie.get("stand") or {}
     worte = [w for w in (norm(x) for x in serie.get("ohne_worte") or []) if w]
     start = serie.get("start_ab") or ""
     alle = serie.get("folgen") or []
+    if neu_zuerst:
+        alle = alle[::-1]
     start_nr = next((i for i, f in enumerate(alle) if f["id"] == start), 0)
     folgen = []
     nummer = 0
@@ -134,6 +145,8 @@ def serie_ansicht(serie: dict[str, Any]) -> dict[str, Any]:
                        "nr": 0 if weg else nummer, "weg": weg, "gesehen": bool(s.get("gesehen")),
                        "stelle": int(s.get("stelle") or 0), "geschaetzt": bool(s.get("geschaetzt")),
                        "zeit": s.get("zeit") or ""})
+    if neu_zuerst:
+        folgen.reverse()
     drin = [f for f in folgen if not f["weg"]]
     offen = [f for f in drin if not f["gesehen"]]
     angefangen = [f for f in offen if f["stelle"] > 0 and f["zeit"]]
@@ -144,7 +157,9 @@ def serie_ansicht(serie: dict[str, Any]) -> dict[str, Any]:
         kandidat = max(angefangen, key=lambda f: f["zeit"])
         if kandidat["zeit"] >= letzte[0]:
             naechste = kandidat
-    if naechste is None:
+    if naechste is None and neu_zuerst:
+        naechste = offen[0] if offen else None
+    elif naechste is None:
         naechste = next((f for f in drin[letzte[1] + 1:] if not f["gesehen"]), None) or (offen[0] if offen else None)
     return {"id": serie["id"], "name": serie.get("name") or "", "link": serie.get("link") or "",
             "bild": serie.get("bild") or "", "art": serie.get("art") or "", "wartet": bool(serie.get("wartet")),
@@ -184,9 +199,11 @@ def passt(folge: dict[str, Any], tv: TvStand, *, gestartet: bool = False) -> boo
 
     Der Titel kann übersetzt sein. Haben wir die Folge selbst gestartet, reicht deshalb die passende Länge.
     """
+    laenge = tv.dauer > 0 and abs(tv.dauer - folge["dauer"]) <= DAUER_TOLERANZ
+    if tv.dauer > 0 and not laenge:
+        return False  # zuerst die Länge: bei Tausenden Folgen viel schneller als der Titelvergleich
     titel = norm(tv.titel)
     gleich = bool(titel) and titel in (norm(folge["titel"]), norm(folge["original"]))
-    laenge = tv.dauer > 0 and abs(tv.dauer - folge["dauer"]) <= DAUER_TOLERANZ
     if gestartet:
         return laenge or (gleich and not tv.dauer)
     return gleich and (laenge or not tv.dauer)
@@ -212,6 +229,7 @@ class Sitzung:
     gesprungen: bool = False
     fertig: bool = False
     geschaetzt: bool = False
+    gemeldet: bool = False  # Karte kennt diese Wiedergabe schon
 
     SCHUTZ = 180.0
 

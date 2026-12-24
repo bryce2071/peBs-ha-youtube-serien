@@ -28,6 +28,7 @@ from .const import (
     DIENST_SERIE_ENTFERNEN,
     DIENST_SERIE_HINZUFUEGEN,
     SIGNAL_NEU,
+    SIGNAL_STELLE,
     SPEICHER_SCHLUESSEL,
     SPEICHER_VERSION,
     SPEICHER_ZUGANG,
@@ -60,6 +61,10 @@ class SerienKern:
         daten = await self._store.async_load()
         if isinstance(daten, dict):
             self.daten = {"serien": daten.get("serien") or [], "tv": daten.get("tv") or {}}
+            for serie in self.daten["serien"]:
+                serie["reihenfolge"] = logik.reihenfolge_fuer(serie.get("art") or "", serie.get("reihenfolge") or "datum")
+                if serie["reihenfolge"].startswith("datum"):
+                    serie["folgen"] = logik.sortieren(serie.get("folgen") or [], serie["reihenfolge"])
         self._schluessel = str((await self._zugang.async_load() or {}).get("schluessel") or "")
 
     async def async_start(self) -> None:
@@ -78,22 +83,25 @@ class SerienKern:
         await self._store.async_save(self.daten)
 
     @callback
-    def _speichern(self, *, bald: bool = False) -> None:
+    def _speichern(self, *, bald: bool = False, nur_stelle: bool = False) -> None:
         self._store.async_delay_save(lambda: self.daten, 2 if bald else 30)
-        async_dispatcher_send(self.hass, SIGNAL_NEU)
+        async_dispatcher_send(self.hass, SIGNAL_STELLE if nur_stelle else SIGNAL_NEU)
 
     # ------------------------------------------------------------ Ansicht
 
     @property
-    def ansicht(self) -> dict[str, Any]:
+    def laeuft(self) -> dict[str, Any] | None:
         s = self._sitzung
+        if not s or not s.erkannt:
+            return None
+        stand = self._tv_stand()
+        return {"serie": s.serie, "folge": s.folge, "stelle": int(s.stelle), "dauer": int(s.dauer),
+                "geschaetzt": s.geschaetzt, "spielt": bool(stand and stand.laeuft)}
+
+    @property
+    def ansicht(self) -> dict[str, Any]:
         tv = self._tv()
-        laeuft = None
-        if s and s.erkannt:
-            stand = self._tv_stand()
-            laeuft = {"serie": s.serie, "folge": s.folge, "stelle": int(s.stelle), "dauer": int(s.dauer),
-                      "geschaetzt": s.geschaetzt, "spielt": bool(stand and stand.laeuft)}
-        return {"schluessel": bool(self._schluessel), "holt": self._holt, "laeuft": laeuft,
+        return {"schluessel": bool(self._schluessel), "holt": self._holt, "laeuft": self.laeuft,
                 "serien": [logik.serie_ansicht(x) for x in self.daten["serien"]],
                 "tv": {**tv, "bereit": self._bereit(tv["start"]), "auswahl_start": self._auswahl("androidtv_remote"),
                        "auswahl_status": self._auswahl("cast")}}
@@ -191,9 +199,11 @@ class SerienKern:
         if erlaubt:
             self._stand_setzen(s.serie, s.folge, stelle=0 if s.fertig else int(s.stelle), geschaetzt=s.geschaetzt,
                                **({"gesehen": True} if s.fertig else {}))
-            self._speichern(bald=s.fertig)
+            # Die ganze Ansicht nur beim ersten Mal und am Ende, dazwischen genügt die Stelle
+            self._speichern(bald=s.fertig, nur_stelle=s.gemeldet and not s.fertig)
+            s.gemeldet = True
         else:
-            async_dispatcher_send(self.hass, SIGNAL_NEU)
+            async_dispatcher_send(self.hass, SIGNAL_STELLE)
 
     def _andere_folge(self, s: logik.Sitzung, tv: logik.TvStand) -> bool:
         """Gleich lang, aber ein anderes Video: Titel gewechselt oder Titel einer anderen Folge der Serie."""
@@ -271,7 +281,10 @@ class SerienKern:
                     try:
                         art, wert = logik.link_lesen(serie["link"]) or ("", "")
                         quelle = serie.get("quelle") or await youtube.quelle(art, wert)
-                        folgen = await youtube.folgen(quelle, serie.get("reihenfolge") or "datum")
+                        serie["reihenfolge"] = logik.reihenfolge_fuer(quelle["art"], serie.get("reihenfolge") or "datum")
+                        folgen = await youtube.folgen(quelle, serie["reihenfolge"])
+                        # Während des Ladens umsortiert? Dann gilt die neue Reihenfolge
+                        folgen = logik.sortieren(folgen, serie["reihenfolge"])
                     except QuellenFehler as err:
                         serie["fehler"] = str(err)
                         fehler.append(f"{serie.get('name') or serie['link']}: {err}")
@@ -405,7 +418,7 @@ class SerienKern:
     def _serie_uebernehmen(self, serie: dict[str, Any], d: dict[str, Any]) -> bool:
         """Geänderte Angaben prüfen und übernehmen. True: Reihenfolge geändert."""
         if "reihenfolge" in d and d["reihenfolge"] not in logik.REIHENFOLGEN:
-            raise ServiceValidationError("Reihenfolge: datum, playlist oder playlist_rueckwaerts.")
+            raise ServiceValidationError(f"Reihenfolge: {', '.join(logik.REIHENFOLGEN)}.")
         if d.get("start_ab") and not logik.VIDEO_ID.fullmatch(str(d["start_ab"])):
             raise ServiceValidationError("Serienstart: Es fehlt die Kennung einer Folge.")
         neu = "reihenfolge" in d and d["reihenfolge"] != serie.get("reihenfolge")
@@ -424,10 +437,14 @@ class SerienKern:
 
     async def _d_serie(self, d: dict[str, Any]) -> dict[str, Any]:
         serie = self._serie(d.get("serie"))
-        neu = self._serie_uebernehmen(serie, d)
+        if self._serie_uebernehmen(serie, d):
+            serie["reihenfolge"] = logik.reihenfolge_fuer(serie.get("art") or "", serie["reihenfolge"])
+            folgen = serie.get("folgen") or []
+            if serie["reihenfolge"].startswith("datum") or all("platz" in f for f in folgen):
+                serie["folgen"] = logik.sortieren(folgen, serie["reihenfolge"])
+            elif self._schluessel:
+                await self._holen([serie])
         self._speichern(bald=True)
-        if neu and self._schluessel:
-            await self._holen([serie])
         return {"serie": serie["id"]}
 
     async def _d_entfernen(self, d: dict[str, Any]) -> dict[str, Any]:
@@ -456,7 +473,9 @@ class SerienKern:
         if "uebersprungen" in d:
             werte["uebersprungen"] = bool(d["uebersprungen"])
         if d.get("bis_hier_gesehen"):
-            for f in logik.serie_ansicht(serie)["folgen"]:
+            ansicht = logik.serie_ansicht(serie)
+            # „Bis hier“ meint immer diese und die früheren Folgen
+            for f in ansicht["folgen"][::-1 if ansicht["reihenfolge"] == "datum_neu" else 1]:
                 if not f["weg"] and not f["gesehen"]:
                     self._stand_setzen(serie["id"], f["id"], gesehen=True, stelle=0)
                 if f["id"] == folge["id"]:
