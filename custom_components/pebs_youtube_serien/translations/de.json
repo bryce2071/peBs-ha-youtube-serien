@@ -191,6 +191,74 @@
         "rueckgaengig": {
           "name": "Rückgängig",
           "description": "Nimmt das letzte Mal zurück (bis zu 10 Minuten lang)."
+        },
+        "ungesehen": {
+          "name": "Ungesehen",
+          "description": "Umgekehrt: alle gesehenen Folgen des Abos wieder als ungesehen markieren."
+        }
+      }
+    },
+    "liste_anlegen": {
+      "name": "Liste anlegen",
+      "description": "Legt eine eigene Liste an, auf Wunsch gleich mit Videos.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "Name der Liste."
+        },
+        "serie": {
+          "name": "Abo",
+          "description": "Kennung oder Name. Leer: in allen Abos suchen."
+        },
+        "folgen": {
+          "name": "Videos",
+          "description": "Kennungen der YouTube-Videos."
+        }
+      }
+    },
+    "liste_aendern": {
+      "name": "Liste umbenennen",
+      "description": "Ändert den Namen einer eigenen Liste.",
+      "fields": {
+        "liste": {
+          "name": "Liste",
+          "description": "Kennung oder Name der eigenen Liste."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name der Liste."
+        }
+      }
+    },
+    "liste_entfernen": {
+      "name": "Liste löschen",
+      "description": "Löscht eine eigene Liste. Die Videos bleiben in ihren Abos.",
+      "fields": {
+        "liste": {
+          "name": "Liste",
+          "description": "Kennung oder Name der eigenen Liste."
+        }
+      }
+    },
+    "liste_videos": {
+      "name": "Videos in Liste",
+      "description": "Nimmt Videos in eine eigene Liste auf oder heraus.",
+      "fields": {
+        "liste": {
+          "name": "Liste",
+          "description": "Kennung oder Name der eigenen Liste."
+        },
+        "folgen": {
+          "name": "Videos",
+          "description": "Kennungen der YouTube-Videos."
+        },
+        "serie": {
+          "name": "Abo",
+          "description": "Kennung oder Name. Leer: in allen Abos suchen."
+        },
+        "entfernen": {
+          "name": "Entfernen",
+          "description": "Aus der Liste nehmen statt hinzufügen."
         }
       }
     }

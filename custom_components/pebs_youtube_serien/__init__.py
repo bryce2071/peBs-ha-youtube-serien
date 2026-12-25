@@ -35,12 +35,16 @@ from .const import (
     SPEICHER_VERSION,
     SPEICHER_ZUGANG,
     STATIC_URL,
+    TEXTE_DATEI,
     WS_ABO,
     WS_DATEN,
+    WS_LISTE,
     WS_SCHLUESSEL,
     WS_SERIE,
+    WS_SUCHE,
 )
 from .kern import SerienKern
+from .texte import Beschreibungen
 
 PLATFORMS = [Platform.BUTTON, Platform.SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -73,7 +77,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     for name in DIENSTE:
         hass.services.async_register(DOMAIN, name, _ausfuehren, schema=_DIENST_SCHEMA,
                                      supports_response=SupportsResponse.OPTIONAL)
-    for befehl in (ws_daten, ws_serie, ws_abonnieren, ws_schluessel):
+    for befehl in (ws_daten, ws_serie, ws_liste, ws_suche, ws_abonnieren, ws_schluessel):
         websocket_api.async_register_command(hass, befehl)
     return True
 
@@ -100,6 +104,29 @@ def ws_serie(hass: HomeAssistant, connection: websocket_api.ActiveConnection, ms
         return
     try:
         connection.send_result(msg["id"], kern.serie_voll(msg["serie"]))
+    except ServiceValidationError as err:
+        connection.send_error(msg["id"], "unbekannt", str(err))
+
+
+@websocket_api.websocket_command({vol.Required("type"): WS_LISTE, vol.Required("liste"): str})
+@callback
+def ws_liste(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    if not (kern := _kern_oder_fehler(hass, connection, msg)):
+        return
+    try:
+        connection.send_result(msg["id"], kern.liste_voll(msg["liste"]))
+    except ServiceValidationError as err:
+        connection.send_error(msg["id"], "unbekannt", str(err))
+
+
+@websocket_api.websocket_command({vol.Required("type"): WS_SUCHE, vol.Required("serie"): str,
+                                  vol.Required("text"): str})
+@websocket_api.async_response
+async def ws_suche(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    if not (kern := _kern_oder_fehler(hass, connection, msg)):
+        return
+    try:
+        connection.send_result(msg["id"], await kern.async_suchen(msg["serie"], msg["text"][:200]))
     except ServiceValidationError as err:
         connection.send_error(msg["id"], "unbekannt", str(err))
 
@@ -162,6 +189,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: SerienConfigEntry) -> b
 async def async_remove_entry(hass: HomeAssistant, entry: SerienConfigEntry) -> None:
     await Store(hass, SPEICHER_VERSION, SPEICHER_SCHLUESSEL).async_remove()
     await Store(hass, SPEICHER_VERSION, SPEICHER_ZUGANG).async_remove()
+    await hass.async_add_executor_job(Beschreibungen(hass.config.path(TEXTE_DATEI)).loeschen)
 
 
 async def _karte_anmelden(hass: HomeAssistant) -> None:

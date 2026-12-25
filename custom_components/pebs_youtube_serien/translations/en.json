@@ -191,6 +191,74 @@
         "rueckgaengig": {
           "name": "Undo",
           "description": "Reverts the last time (for up to 10 minutes)."
+        },
+        "ungesehen": {
+          "name": "Unwatched",
+          "description": "The reverse: mark all watched episodes of the subscription as unwatched."
+        }
+      }
+    },
+    "liste_anlegen": {
+      "name": "Create list",
+      "description": "Creates your own list, optionally with videos.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "Name of the list."
+        },
+        "serie": {
+          "name": "Subscription",
+          "description": "ID or name. Empty: search all subscriptions."
+        },
+        "folgen": {
+          "name": "Videos",
+          "description": "IDs of the YouTube videos."
+        }
+      }
+    },
+    "liste_aendern": {
+      "name": "Rename list",
+      "description": "Changes the name of a list.",
+      "fields": {
+        "liste": {
+          "name": "List",
+          "description": "ID or name of your list."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name of the list."
+        }
+      }
+    },
+    "liste_entfernen": {
+      "name": "Delete list",
+      "description": "Deletes a list. The videos stay in their subscriptions.",
+      "fields": {
+        "liste": {
+          "name": "List",
+          "description": "ID or name of your list."
+        }
+      }
+    },
+    "liste_videos": {
+      "name": "Videos in list",
+      "description": "Adds videos to a list or removes them.",
+      "fields": {
+        "liste": {
+          "name": "List",
+          "description": "ID or name of your list."
+        },
+        "folgen": {
+          "name": "Videos",
+          "description": "IDs of the YouTube videos."
+        },
+        "serie": {
+          "name": "Subscription",
+          "description": "ID or name. Empty: search all subscriptions."
+        },
+        "entfernen": {
+          "name": "Remove",
+          "description": "Remove from the list instead of adding."
         }
       }
     }

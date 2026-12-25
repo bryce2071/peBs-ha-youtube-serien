@@ -14,11 +14,13 @@
 
 - `logik.py`: reine Logik – Links, Folgen, nächste Folge, `Sitzung` (Wiedergabe verfolgen).
 - `quellen.py`: YouTube Data API v3. Bewusst nur die offizielle Schnittstelle, kein Auslesen der Webseite und kein Herunterladen von Ton oder Video (YouTube-Bedingungen).
+- `texte.py`: Beschreibungen für die Suche in einer eigenen SQLite-Datei; `_texte_nachholen` ergänzt fehlende (50 je Abruf). Untertitel gibt die offizielle Schnittstelle nur dem Besitzer des Videos – deshalb keine Suche im gesprochenen Text.
 - `kern.py`: Speicher, Dienste, Start am TV (`androidtv_remote`, `play_media` mit Link und `&t=`), Mitschreiben über die Cast-Entität desselben TV.
 - Der TV meldet bei der YouTube-App keine Video-Kennung, nur Titel, Länge und Status. Deshalb `logik.passt` und `_andere_folge`. Springt der TV beim Start nicht zur Stelle, spult `_springen` einmal nach.
 - `Sitzung.ziel` schützt die gespeicherte Stelle, solange der TV nach dem Start noch weiter vorn ist.
 - Folgenlisten können Tausende Einträge haben: Während der Wiedergabe geht nur `SIGNAL_STELLE` (laufende Stelle) an die Karte, die ganze Ansicht (`SIGNAL_NEU`) nur bei echten Änderungen.
 - `daten` liefert nur die Übersicht, `serie` ein Abo mit Folgen; `nr` zeigt der Karte, ob sie die Folgen neu holen muss. Fertige Ansichten liegen in `_voll`: Wer Folgen, Stand oder Filter eines Abos ändert, muss es dort herausnehmen.
+- Eigene Listen (`daten["listen"]`) merken sich je Video Abo, Titel, Datum und Länge; der Stand kommt immer aus dem Abo (`_videos`).
 - Kanäle holen beim Aktualisieren nur neue Videos (`neue_folgen`), die ganze Liste etwa alle 1–2 Wochen (`ganz_am`) – schont das Tageskontingent.
 - Karte: gemeinsame peBs-Bausteine (Position, Speichern, Aktualisieren, ✕, Markieren) unverändert aus den anderen Karten übernehmen. Neue Funktionen in `_erklaerungen` zugeklappt beschreiben.
 - Der YouTube-Schlüssel geht nur über den Websocket-Befehl `schluessel` (Admins) und liegt in einem eigenen Store.

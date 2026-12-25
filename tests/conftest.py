@@ -164,15 +164,21 @@ def vid(n):
 
 def video(n):
     return {"id": vid(n), "contentDetails": {"duration": "PT45S" if n == 5 else f"PT20M{n % 60}S"},
-            "snippet": {"title": f"Episode {n}", "localized": {"title": f"Folge {n}" + (" Umbau" if n == 7 else "")},
+            "snippet": {"title": f"Episode {n}", "description": f"Beschreibung {n}\n" + ("Über Ålesund und Köln" * (n == 9)), "localized": {"title": f"Folge {n}" + (" Umbau" if n == 7 else "")},
                         "publishedAt": f"2023-{(n - 1) // 28 + 1:02d}-{(n - 1) % 28 + 1:02d}T10:00:00Z",
                         "liveBroadcastContent": "none"}}
 
 
 @pytest.fixture
-def hass():
+def hass(tmp_path):
     Store.ablage = {}
-    h = SimpleNamespace(states=Zustaende(), netz=Netz(), aufrufe=[])
+    h = SimpleNamespace(states=Zustaende(), netz=Netz(), aufrufe=[],
+                        config=SimpleNamespace(path=lambda datei: str(tmp_path / datei)))
+
+    async def async_add_executor_job(funktion, *a):
+        return funktion(*a)
+
+    h.async_add_executor_job = async_add_executor_job
     h.registry = SimpleNamespace(entities={
         i: SimpleNamespace(entity_id=e, domain="media_player", platform=p, disabled_by=None)
         for i, (e, p) in enumerate(((START, "androidtv_remote"), (STATUS, "cast")))})

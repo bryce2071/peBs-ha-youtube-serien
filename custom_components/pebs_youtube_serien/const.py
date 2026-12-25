@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_youtube_serien"
 NAME = "peBs YouTube-Serien"
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 
 SPEICHER_SCHLUESSEL = f"{DOMAIN}.daten"
 SPEICHER_ZUGANG = f"{DOMAIN}.zugang"  # YouTube-Schlüssel – getrennt von den Daten, nie in der Ansicht
@@ -18,6 +18,8 @@ SIGNAL_NEU = f"{DOMAIN}_neu"
 SIGNAL_STELLE = f"{DOMAIN}_stelle"  # nur die laufende Stelle hat sich geändert
 WS_DATEN = f"{DOMAIN}/daten"  # Übersicht aller Abos, ohne Folgenlisten
 WS_SERIE = f"{DOMAIN}/serie"  # ein Abo mit allen Folgen
+WS_LISTE = f"{DOMAIN}/liste"  # eine eigene Liste mit ihren Videos
+WS_SUCHE = f"{DOMAIN}/suche"  # Suche in den Beschreibungen eines Abos
 WS_ABO = f"{DOMAIN}/abonnieren"
 WS_SCHLUESSEL = f"{DOMAIN}/schluessel"  # bewusst kein Dienst: Dienstaufrufe stehen im Ereignisverlauf
 
@@ -26,16 +28,23 @@ DIENST_AKTUALISIEREN = "aktualisieren"
 DIENST_ALLE_GESEHEN = "alle_gesehen"
 DIENST_EINSTELLUNGEN = "einstellungen"
 DIENST_FOLGE_AENDERN = "folge_aendern"
+DIENST_LISTE_AENDERN = "liste_aendern"
+DIENST_LISTE_ANLEGEN = "liste_anlegen"
+DIENST_LISTE_ENTFERNEN = "liste_entfernen"
+DIENST_LISTE_VIDEOS = "liste_videos"
 DIENST_SERIE_AENDERN = "serie_aendern"
 DIENST_SERIE_ENTFERNEN = "serie_entfernen"
 DIENST_SERIE_HINZUFUEGEN = "serie_hinzufuegen"
 DIENSTE = (DIENST_ABSPIELEN, DIENST_AKTUALISIEREN, DIENST_ALLE_GESEHEN, DIENST_EINSTELLUNGEN,
-           DIENST_FOLGE_AENDERN, DIENST_SERIE_AENDERN, DIENST_SERIE_ENTFERNEN, DIENST_SERIE_HINZUFUEGEN)
+           DIENST_FOLGE_AENDERN, DIENST_LISTE_AENDERN, DIENST_LISTE_ANLEGEN, DIENST_LISTE_ENTFERNEN,
+           DIENST_LISTE_VIDEOS, DIENST_SERIE_AENDERN, DIENST_SERIE_ENTFERNEN, DIENST_SERIE_HINZUFUEGEN)
 
 API_URL = "https://www.googleapis.com/youtube/v3"
 AKTUALISIEREN_STUNDEN = 12
 GANZ_NEU_TAGE = 7  # so oft (je Abo bis zu 6 Tage versetzt) wird die ganze Liste statt nur der neuen Videos geholt
 GLEICHZEITIG = 4  # so viele Abos werden gleichzeitig geholt
 RUECKGAENGIG_MINUTEN = 10
+TEXTE_DATEI = f"{DOMAIN}_texte.db"  # Beschreibungen der Videos, nur für die Suche
+TEXTE_START_SEKUNDEN = 90  # Beschreibungen erst nachholen, wenn Home Assistant fertig gestartet ist
 TAKT_SEKUNDEN = 15  # so oft wird die Stelle am TV mitgeschrieben
 START_WARTEN_SEKUNDEN = 25  # so lange darf der TV zum Einschalten brauchen

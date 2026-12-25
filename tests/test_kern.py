@@ -254,3 +254,85 @@ def test_alle_gesehen_und_zurueck(hass):
         assert abo(k)["naechste"] == vid(60) and abo(k)["anzahl"] - abo(k)["gesehen"] == 1
 
     lauf(ablauf())
+
+
+def test_alle_ungesehen(hass):
+    async def ablauf():
+        k = await bauen(hass)
+        await k.async_dienst("serie_hinzufuegen", {"link": "@test1"})
+        sid = k.daten["serien"][0]["id"]
+        await k.async_dienst("folge_aendern", {"folge": vid(10), "bis_hier_gesehen": True})
+        await k.async_dienst("folge_aendern", {"folge": vid(12), "stelle": "10:30"})
+        vorher = abo(k)["gesehen"]
+        with pytest.raises(HomeAssistantError, match="einzelnes"):
+            await k.async_dienst("alle_gesehen", {"alle": True, "ungesehen": True})
+        r = await k.async_dienst("alle_gesehen", {"serie": sid, "ungesehen": True})
+        assert r["anzahl"] == vorher and abo(k)["gesehen"] == 0 and folge(k, 12)["stelle"] == 630
+        assert k.ansicht["rueckgaengig"]["gesehen"] is False
+        await k.async_dienst("alle_gesehen", {"rueckgaengig": True})
+        assert abo(k)["gesehen"] == vorher
+
+    lauf(ablauf())
+
+
+def test_eigene_listen(hass):
+    async def ablauf():
+        k = await bauen(hass)
+        await k.async_dienst("serie_hinzufuegen", {"link": "@test1"})
+        sid = k.daten["serien"][0]["id"]
+        a = (await k.async_dienst("liste_anlegen", {"name": " Später  ansehen "}))["liste"]
+        r = await k.async_dienst("liste_anlegen", {"name": "Beste", "serie": sid, "folgen": [vid(3), vid(4), vid(3)]})
+        assert r["anzahl"] == 2
+        for name in ("", "später ansehen"):
+            with pytest.raises(HomeAssistantError):
+                await k.async_dienst("liste_anlegen", {"name": name})
+        with pytest.raises(HomeAssistantError, match="keinem"):
+            await k.async_dienst("liste_videos", {"liste": a, "folgen": ["gibtsnicht"]})
+        r = await k.async_dienst("liste_videos", {"liste": "Später ansehen", "folgen": f"{vid(4)}, {vid(5)}"})
+        assert r["anzahl"] == 2
+        assert (await k.async_dienst("liste_videos", {"liste": a, "folgen": [vid(4)]}))["anzahl"] == 0
+        await k.async_dienst("folge_aendern", {"folge": vid(4), "gesehen": True})
+        kurz = k.ansicht["listen"]
+        assert [(x["name"], x["anzahl"], x["offen"]) for x in kurz] == [("Später ansehen", 2, 1), ("Beste", 2, 1)]
+        assert "index" not in k.ansicht["serien"][0] and "index" not in abo(k)
+        json.dumps(k.liste_voll(a))
+        await k.async_dienst("liste_videos", {"liste": a, "folgen": [vid(5)], "entfernen": True})
+        await k.async_dienst("liste_aendern", {"liste": a, "name": "Später"})
+        # Neustart und entferntes Abo: Titel bleiben, das Video lässt sich weiter verschieben
+        await k.async_stop()
+        k = await bauen(hass, False)
+        await k.async_dienst("serie_entfernen", {"serie": sid})
+        v = k.liste_voll("Später")["videos"]
+        assert [x["titel"] for x in v] == ["Folge 4"] and not v[0]["da"] and v[0]["abo"] == "Testkanal"
+        await k.async_dienst("liste_videos", {"liste": "Später", "folgen": [vid(3)]})
+        assert k.liste_voll("Später")["anzahl"] == 2
+        await k.async_dienst("liste_entfernen", {"liste": a})
+        assert [x["name"] for x in k.ansicht["listen"]] == ["Beste"]
+
+    lauf(ablauf())
+
+
+def test_suche_in_beschreibungen(hass, monkeypatch):
+    async def ablauf():
+        k = await bauen(hass)
+        await k.async_dienst("serie_hinzufuegen", {"link": "@test1"})
+        sid = k.daten["serien"][0]["id"]
+        r = await k.async_suchen(sid, "alesund KÖLN")
+        assert list(r["treffer"]) == [vid(9)] and "Ålesund" in r["treffer"][vid(9)] and r["fehlen"] == 0
+        assert list((await k.async_suchen(sid, "folge koln"))["treffer"]) == [vid(9)]  # ein Wort im Titel, eins im Text
+        assert not (await k.async_suchen(sid, "folge 9"))["treffer"]  # steht im Titel, das findet die Karte
+        assert not (await k.async_suchen(sid, "100% _"))["treffer"] and not (await k.async_suchen(sid, " "))["treffer"]
+        # Videos von vor 1.4: Beschreibungen fehlen und werden nachgeholt, 50 je Abruf
+        k._texte.loeschen()
+        assert (await k.async_suchen(sid, "koln")) == {"treffer": {}, "fehlen": 60}
+        hass.netz.abrufe.clear()
+        echt = asyncio.sleep
+        monkeypatch.setattr(kern_modul.asyncio, "sleep", lambda s: echt(0))
+        await k._texte_nachholen()
+        assert len(hass.netz.abrufe) == 2 and len((await k.async_suchen(sid, "koln"))["treffer"]) == 1
+        await k._texte_nachholen()
+        assert len(hass.netz.abrufe) == 2
+        await k.async_dienst("serie_entfernen", {"serie": sid})
+        assert len(k._texte.fehlende([vid(1), vid(2)])) == 2
+
+    lauf(ablauf())

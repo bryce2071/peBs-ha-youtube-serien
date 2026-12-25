@@ -26,6 +26,10 @@ from .const import (
     DIENST_ALLE_GESEHEN,
     DIENST_EINSTELLUNGEN,
     DIENST_FOLGE_AENDERN,
+    DIENST_LISTE_AENDERN,
+    DIENST_LISTE_ANLEGEN,
+    DIENST_LISTE_ENTFERNEN,
+    DIENST_LISTE_VIDEOS,
     DIENST_SERIE_AENDERN,
     DIENST_SERIE_ENTFERNEN,
     DIENST_SERIE_HINZUFUEGEN,
@@ -39,8 +43,11 @@ from .const import (
     SPEICHER_ZUGANG,
     START_WARTEN_SEKUNDEN,
     TAKT_SEKUNDEN,
+    TEXTE_DATEI,
+    TEXTE_START_SEKUNDEN,
 )
 from .quellen import QuellenFehler, YouTube
+from .texte import Beschreibungen
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -51,8 +58,10 @@ class SerienKern:
         self.entry = entry
         self._store: Store[dict[str, Any]] = Store(hass, SPEICHER_VERSION, SPEICHER_SCHLUESSEL)
         self._zugang: Store[dict[str, Any]] = Store(hass, SPEICHER_VERSION, SPEICHER_ZUGANG, private=True)
-        self.daten: dict[str, Any] = {"serien": [], "tv": {}}
+        self.daten: dict[str, Any] = {"serien": [], "tv": {}, "listen": []}
         self._schluessel = ""
+        self._texte = Beschreibungen(hass.config.path(TEXTE_DATEI))
+        self._texte_holt = False
         self._sitzung: logik.Sitzung | None = None
         self._sperren: dict[str, asyncio.Lock] = {}  # je Abo: nicht zweimal gleichzeitig holen
         self._gleichzeitig = asyncio.Semaphore(GLEICHZEITIG)
@@ -69,7 +78,8 @@ class SerienKern:
     async def async_laden(self) -> None:
         daten = await self._store.async_load()
         if isinstance(daten, dict):
-            self.daten = {"serien": daten.get("serien") or [], "tv": daten.get("tv") or {}}
+            self.daten = {"serien": daten.get("serien") or [], "tv": daten.get("tv") or {},
+                          "listen": daten.get("listen") or []}
             for serie in self.daten["serien"]:
                 serie["reihenfolge"] = logik.reihenfolge_fuer(serie.get("art") or "", serie.get("reihenfolge") or "datum")
                 if serie["reihenfolge"].startswith("datum"):
@@ -81,6 +91,9 @@ class SerienKern:
         self._ab.append(async_track_time_interval(self.hass, self._takt, timedelta(seconds=TAKT_SEKUNDEN)))
         self._ab.append(async_track_time_interval(self.hass, self._regelmaessig, timedelta(minutes=30)))
         self.entry.async_create_background_task(self.hass, self._regelmaessig(), "pebs_youtube_serien_start")
+        self._ab.append(async_track_time_interval(self.hass, self._texte_nachholen, timedelta(minutes=30)))
+        self.entry.async_create_background_task(self.hass, self._texte_nachholen(warten=TEXTE_START_SEKUNDEN),
+                                                "pebs_youtube_serien_texte")
 
     async def async_stop(self) -> None:
         for ab in self._ab:
@@ -117,8 +130,10 @@ class SerienKern:
         return {"schluessel": bool(self._schluessel), "holt": bool(self._holt), "laeuft": self.laeuft,
                 "serien": [self._kurz(x) for x in self.daten["serien"]],
                 "rueckgaengig": {"serie": rueck["serie"], "anzahl": len(rueck["alt"]),
+                                 "gesehen": rueck["gesehen"],
                                  "bis": (rueck["zeit"] + timedelta(minutes=RUECKGAENGIG_MINUTEN)).isoformat()}
                 if rueck else None,
+                "listen": [self._liste_kurz(x) for x in self.daten["listen"]],
                 "tv": {**tv, "bereit": self._bereit(tv["start"]), "auswahl_start": self._auswahl("androidtv_remote"),
                        "auswahl_status": self._auswahl("cast")}}
 
@@ -132,12 +147,120 @@ class SerienKern:
     def _kurz(self, serie: dict[str, Any]) -> dict[str, Any]:
         """Für die Übersicht: ohne die Folgenliste."""
         voll = self._ansicht(serie)
-        return {**{k: v for k, v in voll.items() if k != "folgen"}, "geladen": bool(voll["folgen"]),
+        return {**{k: v for k, v in voll.items() if k not in ("folgen", "index")}, "geladen": bool(voll["folgen"]),
                 "holt": serie["id"] in self._holt}
 
     def serie_voll(self, kennung: str) -> dict[str, Any]:
         serie = self._serie(kennung)
         return {**self._kurz(serie), "folgen": self._ansicht(serie)["folgen"]}
+
+    def _index(self, serie: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        voll = self._ansicht(serie)
+        if "index" not in voll:
+            voll["index"] = {f["id"]: f for f in voll["folgen"]}
+        return voll["index"]
+
+    # ------------------------------------------------------------ Eigene Listen
+
+    def _videos(self, liste: dict[str, Any]) -> list[dict[str, Any]]:
+        """Videos mit aktuellem Stand aus ihrem Abo. ``da``: Das Abo gibt es noch und es enthält das Video."""
+        serien = {s["id"]: s for s in self.daten["serien"]}
+        aus = []
+        for v in liste["videos"]:
+            serie = serien.get(v["serie"])
+            folge = self._index(serie).get(v["id"]) if serie else None
+            aus.append({"nr": 0, "weg": "", "gesehen": False, "stelle": 0, "geschaetzt": False, **v, **(folge or {}),
+                        "da": folge is not None, "abo": (serie or {}).get("name") or v.get("abo") or ""})
+        return aus
+
+    def _liste_kurz(self, liste: dict[str, Any]) -> dict[str, Any]:
+        videos = self._videos(liste)
+        neueste = max(videos, key=lambda v: v["dazu"], default=None)
+        return {"id": liste["id"], "name": liste["name"], "anzahl": len(videos), "ids": [v["id"] for v in videos],
+                "offen": sum(not v["gesehen"] for v in videos),
+                "neueste": {"id": neueste["id"], "titel": neueste["titel"], "abo": neueste["abo"]} if neueste else None}
+
+    def liste_voll(self, kennung: str) -> dict[str, Any]:
+        liste = self._liste(kennung)
+        return {**self._liste_kurz(liste), "videos": self._videos(liste)}
+
+    def _liste(self, kennung: Any) -> dict[str, Any]:
+        for liste in self.daten["listen"]:
+            if kennung and kennung in (liste["id"], liste["name"]):
+                return liste
+        raise ServiceValidationError("Diese Liste gibt es nicht." if kennung else "Bitte eine Liste angeben.")
+
+    def _listenname(self, name: Any, ausser: str = "") -> str:
+        name = " ".join(str(name or "").split())[:60]
+        if not name:
+            raise ServiceValidationError("Bitte einen Namen für die Liste eingeben.")
+        if any(x["name"].casefold() == name.casefold() and x["id"] != ausser for x in self.daten["listen"]):
+            raise ServiceValidationError(f"Die Liste „{name}“ gibt es schon.")
+        return name
+
+    def _videos_finden(self, d: dict[str, Any]) -> list[dict[str, Any]]:
+        """Angegebene Folgen als Listeneinträge. Titel und Länge bleiben so erhalten, auch wenn das Abo später wegfällt."""
+        ids = d.get("folgen") or []
+        ids = ids.split(",") if isinstance(ids, str) else ids
+        ids = list(dict.fromkeys(i for x in ids if (i := str(x).strip())))
+        if not ids:
+            raise ServiceValidationError("Bitte mindestens ein Video angeben.")
+        serien = [self._serie(d["serie"])] if d.get("serie") else self.daten["serien"]
+        gemerkt = {v["id"]: v for x in self.daten["listen"] for v in x["videos"]}
+        dazu = dt_util.utcnow().isoformat(timespec="seconds")
+        aus = []
+        for i in ids:
+            for serie in serien:
+                if f := self._index(serie).get(i):
+                    aus.append({"id": i, "serie": serie["id"], "abo": serie.get("name") or "", "titel": f["titel"],
+                                "datum": f["datum"], "dauer": f["dauer"], "dazu": dazu})
+                    break
+            else:
+                if i not in gemerkt:
+                    raise ServiceValidationError("Dieses Video gibt es in keinem Abo.")
+                aus.append({**gemerkt[i], "dazu": dazu})
+        return aus
+
+    @staticmethod
+    def _dazulegen(liste: dict[str, Any], videos: list[dict[str, Any]]) -> int:
+        schon = {v["id"] for v in liste["videos"]}
+        neu = [v for v in videos if v["id"] not in schon]
+        liste["videos"] += neu
+        return len(neu)
+
+    async def _d_liste_anlegen(self, d: dict[str, Any]) -> dict[str, Any]:
+        liste: dict[str, Any] = {"id": uuid.uuid4().hex[:8], "name": self._listenname(d.get("name")), "videos": []}
+        anzahl = self._dazulegen(liste, self._videos_finden(d)) if d.get("folgen") else 0
+        self.daten["listen"].append(liste)
+        self._speichern(bald=True)
+        return {"liste": liste["id"], "anzahl": anzahl}
+
+    async def _d_liste_aendern(self, d: dict[str, Any]) -> dict[str, Any]:
+        liste = self._liste(d.get("liste"))
+        liste["name"] = self._listenname(d.get("name"), liste["id"])
+        self._speichern(bald=True)
+        return {"liste": liste["id"]}
+
+    async def _d_liste_entfernen(self, d: dict[str, Any]) -> dict[str, Any]:
+        liste = self._liste(d.get("liste"))
+        self.daten["listen"].remove(liste)
+        self._speichern(bald=True)
+        return {"entfernt": liste["id"]}
+
+    async def _d_liste_videos(self, d: dict[str, Any]) -> dict[str, Any]:
+        liste = self._liste(d.get("liste"))
+        videos = self._videos_finden(d)
+        if d.get("entfernen"):
+            weg = {v["id"] for v in videos}
+            vorher = len(liste["videos"])
+            liste["videos"] = [v for v in liste["videos"] if v["id"] not in weg]
+            anzahl = vorher - len(liste["videos"])
+        else:
+            anzahl = self._dazulegen(liste, videos)
+        self._speichern(bald=True)
+        return {"liste": liste["id"], "anzahl": anzahl}
+
+    # ------------------------------------------------------------ Fernseher
 
     def _bereit(self, entity_id: str) -> bool:
         s = self.hass.states.get(entity_id) if entity_id else None
@@ -359,11 +482,47 @@ class SerienKern:
         except QuellenFehler as err:
             serie["fehler"] = str(err)
             return f"{serie.get('name') or serie['link']}: {err}"
+        await self._texte_sichern(youtube)
         # Verschwundene Videos fallen heraus; ihr Stand bleibt gespeichert, falls sie wiederkommen
         serie.update(quelle=quelle, art=quelle["art"], folgen=folgen, bild=quelle["bild"], fehler="", wartet=False,
                      ganz_am=ganz_am, aktualisiert=dt_util.utcnow().isoformat(timespec="seconds"))
         serie["name"] = serie.get("name") or quelle["name"]
         return ""
+
+    # ------------------------------------------------------------ Beschreibungen für die Suche
+
+    async def _texte_sichern(self, youtube: YouTube) -> None:
+        texte, youtube.beschreibungen = youtube.beschreibungen, {}
+        if texte:
+            await self.hass.async_add_executor_job(self._texte.merken, texte)
+
+    async def _texte_nachholen(self, _jetzt: datetime | None = None, *, warten: float = 0) -> None:
+        """Beschreibungen, die noch fehlen (Videos aus der Zeit vor 1.4), nach und nach holen: 50 je Abruf."""
+        if self._texte_holt:
+            return
+        self._texte_holt = True
+        try:
+            await asyncio.sleep(warten)
+            if not self._schluessel:
+                return
+            ids = list(dict.fromkeys(f["id"] for s in self.daten["serien"] for f in s.get("folgen") or []))
+            fehlt = await self.hass.async_add_executor_job(self._texte.fehlende, ids)
+            youtube = YouTube(self.hass, self._schluessel)
+            for i in range(0, len(fehlt), 50):
+                await youtube.beschreibungen_holen(fehlt[i:i + 50])
+                await self._texte_sichern(youtube)
+                await asyncio.sleep(0.3)
+        except QuellenFehler as err:
+            _LOGGER.info("Beschreibungen später weiter holen: %s", err)
+        finally:
+            self._texte_holt = False
+
+    async def async_suchen(self, kennung: str, text: str) -> dict[str, Any]:
+        """Treffer in den Beschreibungen eines Abos; ``fehlen``: so viele Beschreibungen sind noch nicht da."""
+        titel = {f["id"]: f["titel"] for f in self._ansicht(self._serie(kennung))["folgen"]}
+        treffer = await self.hass.async_add_executor_job(self._texte.suchen, titel, text)
+        fehlt = await self.hass.async_add_executor_job(self._texte.fehlende, titel)
+        return {"treffer": treffer, "fehlen": len(fehlt)}
 
     async def async_schluessel_setzen(self, schluessel: str) -> str:
         """Schlüssel prüfen und speichern (leer: entfernen). Gibt einen Fehlertext zurück."""
@@ -388,7 +547,9 @@ class SerienKern:
         return await {
             DIENST_ABSPIELEN: self._d_abspielen, DIENST_AKTUALISIEREN: self._d_aktualisieren,
             DIENST_ALLE_GESEHEN: self._d_alle_gesehen, DIENST_EINSTELLUNGEN: self._d_einstellungen,
-            DIENST_FOLGE_AENDERN: self._d_folge,
+            DIENST_FOLGE_AENDERN: self._d_folge, DIENST_LISTE_AENDERN: self._d_liste_aendern,
+            DIENST_LISTE_ANLEGEN: self._d_liste_anlegen, DIENST_LISTE_ENTFERNEN: self._d_liste_entfernen,
+            DIENST_LISTE_VIDEOS: self._d_liste_videos,
             DIENST_SERIE_AENDERN: self._d_serie, DIENST_SERIE_ENTFERNEN: self._d_entfernen,
             DIENST_SERIE_HINZUFUEGEN: self._d_hinzufuegen,
         }[name](d)
@@ -522,6 +683,9 @@ class SerienKern:
             raise ServiceValidationError("Bitte angeben, welche Serie entfernt werden soll.")
         serie = self._serie(d["serie"])
         self.daten["serien"].remove(serie)
+        andere = {f["id"] for s in self.daten["serien"] for f in s.get("folgen") or []}
+        await self.hass.async_add_executor_job(
+            self._texte.weg, [f["id"] for f in serie.get("folgen") or [] if f["id"] not in andere])
         self._sperren.pop(serie["id"], None)
         self._voll.pop(serie["id"], None)
         if self._sitzung and self._sitzung.serie == serie["id"]:
@@ -563,11 +727,15 @@ class SerienKern:
         return {"folge": folge["id"]}
 
     async def _d_alle_gesehen(self, d: dict[str, Any]) -> dict[str, Any]:
-        """Alle offenen Folgen eines Abos oder aller Abos abhaken; ``rueckgaengig`` nimmt das letzte Mal zurück."""
+        """Alle offenen Folgen eines Abos oder aller Abos abhaken, mit ``ungesehen`` alle gesehenen eines Abos wieder
+        öffnen; ``rueckgaengig`` nimmt das letzte Mal zurück."""
+        gesehen = not d.get("ungesehen")
         if d.get("rueckgaengig"):
             return self._alle_gesehen_zurueck()
         if not d.get("serie") and not d.get("alle"):
             raise ServiceValidationError("Bitte ein Abo angeben oder „alle“ einschalten.")
+        if not gesehen and not d.get("serie"):
+            raise ServiceValidationError("„Ungesehen“ geht nur für ein einzelnes Abo.")
         serien = [self._serie(d["serie"])] if d.get("serie") else list(self.daten["serien"])
         jetzt = dt_util.utcnow()
         zeit = jetzt.isoformat()
@@ -575,14 +743,15 @@ class SerienKern:
         for serie in serien:
             stand = serie.setdefault("stand", {})
             for f in self._ansicht(serie)["folgen"]:
-                if f["weg"] or f["gesehen"]:
+                if f["weg"] or f["gesehen"] == gesehen:
                     continue
                 vorher = stand.get(f["id"])
                 alt.append((serie["id"], f["id"], vorher))
                 # „zuletzt“ bleibt: Abhaken ist kein Schauen, „Weiterschauen“ soll dieselbe Serie meinen
-                stand[f["id"]] = {**(vorher or {}), "gesehen": True, "stelle": 0, "zeit": zeit}
+                stand[f["id"]] = {**(vorher or {}), "gesehen": gesehen, "stelle": 0, "zeit": zeit}
         if alt:
-            self._rueck = {"serie": serien[0]["id"] if d.get("serie") else "", "zeit": jetzt, "marke": zeit, "alt": alt}
+            self._rueck = {"serie": serien[0]["id"] if d.get("serie") else "", "zeit": jetzt, "marke": zeit, "alt": alt,
+                           "gesehen": gesehen}
             s = self._sitzung
             if s and any(s.serie == x and s.folge == y for x, y, _ in alt):
                 s.fertig = True

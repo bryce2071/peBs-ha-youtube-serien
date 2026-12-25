@@ -48,6 +48,7 @@ class YouTube:
     def __init__(self, hass: HomeAssistant, schluessel: str) -> None:
         self._hass = hass
         self._schluessel = schluessel
+        self.beschreibungen: dict[str, str] = {}  # beim Holen der Folgen mitgelesen; der Kern leert sie
 
     async def _holen(self, teil: str, **parameter: Any) -> dict[str, Any]:
         sitzung = async_get_clientsession(self._hass)
@@ -131,10 +132,25 @@ class YouTube:
             daten = await self._holen("videos", part="snippet,contentDetails", id=",".join(ids[i:i + 50]), hl="de",
                                       maxResults=50)
             folgen += [f for v in daten.get("items") or [] if (f := logik.folge_aus(v, shorts))]
+            self._beschreibungen_lesen(daten)
         plaetze = {v: n for n, v in enumerate(ids)}
         for f in folgen:
             f["platz"] = plaetze.get(f["id"], len(ids))
         return folgen
+
+    def _beschreibungen_lesen(self, daten: dict[str, Any]) -> None:
+        for v in daten.get("items") or []:
+            kopf = v.get("snippet") or {}
+            # Übersetzte Beschreibung und Original, beides ist durchsuchbar
+            texte = dict.fromkeys(str(t or "").strip() for t in ((kopf.get("localized") or {}).get("description"),
+                                                                kopf.get("description")))
+            self.beschreibungen[str(v.get("id") or "")] = "\n\n".join(t for t in texte if t)
+
+    async def beschreibungen_holen(self, ids: list[str]) -> None:
+        """Höchstens 50 Videos (ein Abruf). Gibt es eines nicht mehr, bleibt sein Text leer."""
+        self.beschreibungen |= dict.fromkeys(ids, "")
+        self._beschreibungen_lesen(await self._holen("videos", part="snippet", id=",".join(ids), hl="de",
+                                                     maxResults=50))
 
 
 def _bild(kopf: dict[str, Any]) -> str:

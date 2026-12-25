@@ -163,7 +163,8 @@ def serie_ansicht(serie: dict[str, Any]) -> dict[str, Any]:
         naechste = next((f for f in drin[letzte[1] + 1:] if not f["gesehen"]), None) or (offen[0] if offen else None)
     neueste = max(drin or folgen, key=lambda f: f["datum"], default=None)
     return {"id": serie["id"], "name": serie.get("name") or "", "link": serie.get("link") or "",
-            "bild": serie.get("bild") or "", "art": serie.get("art") or "", "wartet": bool(serie.get("wartet")),
+            "bild": serie.get("bild") or "", "art": serie.get("art") or "",
+            "kanal_id": (serie.get("quelle") or {}).get("kanal_id") or "", "wartet": bool(serie.get("wartet")),
             "fehler": serie.get("fehler") or "", "aktualisiert": serie.get("aktualisiert") or "",
             "reihenfolge": serie.get("reihenfolge") or "datum", "start_ab": start, "shorts": bool(serie.get("shorts")),
             "ohne_worte": serie.get("ohne_worte") or [], "zuletzt": serie.get("zuletzt") or "", "folgen": folgen,

@@ -7,7 +7,9 @@ YouTube-Kanäle und Playlists in Home Assistant der Reihe nach als Serie schauen
 - **Übersicht:** alle Abos in einer Liste mit dem Bild des neuesten Videos und der Zahl nicht gesehener Folgen, mit Suche und Sortierung (A–Z, neuestes Video, zuletzt hinzugefügt)
 - **Blättern:** im Abo direkt zum vorherigen oder nächsten der Liste; zurück geht es an die Stelle, an der man die Liste verlassen hat
 - **Aktualisieren:** alle Abos oder nur eines; bei Kanälen werden nur neue Videos geholt
-- **Alle als gesehen markieren:** je Abo oder für alle, 10 Minuten lang rückgängig zu machen
+- **Alle als gesehen markieren:** je Abo oder für alle (im Abo auch umgekehrt), 10 Minuten lang rückgängig zu machen
+- **Suchen:** im Abo nach Wörtern in Titel und Beschreibung, mit Fundstelle
+- **Eigene Listen:** einzelne oder mehrere Videos in selbst angelegte Listen legen; sie gibt es nur in Home Assistant
 - **Weiterschauen:** nächste oder angefangene Folge am Fernseher starten, auch wenn er noch aus ist
 - **Stelle merken:** wird alle 15 Sekunden mitgeschrieben; zu Ende gesehene Folgen werden abgehakt
 - **Mit der Fernbedienung gestartete Folgen** werden an Titel und Länge erkannt
@@ -31,7 +33,7 @@ YouTube-Kanäle und Playlists in Home Assistant der Reihe nach als Serie schauen
 
 - `button.pebs_youtube_serien_weiterschauen` startet die nächste Folge der zuletzt geschauten Serie.
 - `sensor.pebs_youtube_serien_naechste_folge` zeigt ihren Titel.
-- Aktionen: `abspielen`, `serie_hinzufuegen`, `serie_aendern`, `serie_entfernen`, `folge_aendern`, `aktualisieren`, `alle_gesehen`, `einstellungen`.
+- Aktionen: `abspielen`, `serie_hinzufuegen`, `serie_aendern`, `serie_entfernen`, `folge_aendern`, `liste_anlegen`, `liste_aendern`, `liste_entfernen`, `liste_videos`, `aktualisieren`, `alle_gesehen`, `einstellungen`.
 
 ## Grenzen
 

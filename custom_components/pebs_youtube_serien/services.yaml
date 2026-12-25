@@ -119,3 +119,52 @@ alle_gesehen:
     rueckgaengig:
       selector:
         boolean: {}
+    ungesehen:
+      selector:
+        boolean: {}
+liste_anlegen:
+  fields:
+    name:
+      required: true
+      selector:
+        text: {}
+    serie:
+      selector:
+        text: {}
+    folgen:
+      selector:
+        text:
+          multiple: true
+liste_aendern:
+  fields:
+    liste:
+      required: true
+      selector:
+        text: {}
+    name:
+      required: true
+      selector:
+        text: {}
+liste_entfernen:
+  fields:
+    liste:
+      required: true
+      selector:
+        text: {}
+liste_videos:
+  fields:
+    liste:
+      required: true
+      selector:
+        text: {}
+    folgen:
+      required: true
+      selector:
+        text:
+          multiple: true
+    serie:
+      selector:
+        text: {}
+    entfernen:
+      selector:
+        boolean: {}
