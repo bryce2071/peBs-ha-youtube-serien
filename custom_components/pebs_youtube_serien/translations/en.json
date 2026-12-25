@@ -45,6 +45,12 @@
         "weiter": "Next episode",
         "stopp": "Stop"
       }
+    },
+    "richtung": {
+      "options": {
+        "naechste": "Next episode",
+        "vorherige": "Previous episode"
+      }
     }
   },
   "services": {
@@ -192,6 +198,10 @@
           "name": "TV for the position",
           "description": "From the Google Cast integration."
         },
+        "tv_ton": {
+          "name": "Volume via",
+          "description": "The device that plays the sound. Empty: the TV itself."
+        },
         "minuten": {
           "name": "Refresh every … minutes",
           "description": "0: never automatically."
@@ -299,6 +309,16 @@
         "aktion": {
           "name": "Action",
           "description": "Start, skip to the next episode or stop after the current one."
+        }
+      }
+    },
+    "wechseln": {
+      "name": "Change episode",
+      "description": "Starts the next or previous episode of the list on the TV.",
+      "fields": {
+        "richtung": {
+          "name": "Direction",
+          "description": "Next or previous episode."
         }
       }
     }

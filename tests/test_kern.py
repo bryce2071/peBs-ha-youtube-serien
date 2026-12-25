@@ -458,3 +458,63 @@ def test_regelmaessig_aktualisieren(hass):
         assert k.ansicht["filter"] == "alle" and k.ansicht["auto"]["minuten"] == 0
 
     lauf(ablauf())
+
+
+def test_vorherige_und_naechste(hass):
+    async def ablauf():
+        async def spielt(n, stelle):
+            tv(hass, "playing", n, stelle)
+            await k._takt()
+
+        async def wechseln(richtung):
+            return (await k.async_dienst("wechseln", {"richtung": richtung}))["folge"]
+
+        k = await bauen(hass)
+        await k.async_dienst("serie_hinzufuegen", {"link": "@test1"})
+        with pytest.raises(HomeAssistantError, match="keine Folge"):
+            await wechseln("naechste")
+        await k.async_dienst("abspielen", {"folge": vid(4)})
+        await spielt(4, 100)
+        assert k.ansicht["laeuft"]["nachbarn"] == {"vorherige": "Folge 3", "naechste": "Folge 6"}  # 5 ist ein Short
+        assert await wechseln("naechste") == vid(6)
+        await spielt(6, 100)
+        assert await wechseln("vorherige") == vid(4)
+        assert hass.aufrufe[-1][1]["media_content_id"].endswith("&t=100s")
+        await k.async_dienst("serie_aendern", {"reihenfolge": "datum_neu"})
+        await k.async_dienst("abspielen", {"folge": vid(60)})
+        await spielt(60, 5)
+        with pytest.raises(HomeAssistantError, match="erste"):
+            await wechseln("vorherige")
+        assert await wechseln("naechste") == vid(59)
+
+        # In der Reihe: zurück zur davor gespielten, danach kommt die unterbrochene wieder
+        await k.async_dienst("nacheinander", {})
+        with pytest.raises(HomeAssistantError, match="erste"):
+            await wechseln("vorherige")
+        await spielt(1, 50)
+        assert await wechseln("naechste") == vid(2) and k.ansicht["reihe"]["vorherige"]
+        await spielt(2, 70)
+        assert await wechseln("vorherige") == vid(1) and not k.ansicht["reihe"]["vorherige"]
+        await spielt(1, 60)
+        assert await wechseln("naechste") == vid(2) and k._reihe
+
+    lauf(ablauf())
+
+
+def test_lautstaerke_ueber_anderes_geraet(hass):
+    async def ablauf():
+        k = await bauen(hass)
+        assert k.ansicht["tv"]["ton"] == START
+        box = "media_player.soundbar"
+        hass.registry.entities["x"] = type("E", (), {"entity_id": box, "domain": "media_player", "platform": "x",
+                                                     "disabled_by": None})()
+        with pytest.raises(HomeAssistantError, match="kein passender"):
+            await k.async_dienst("einstellungen", {"tv_ton": box})
+        hass.states.setzen(box, "playing", supported_features=4 | 8)
+        await k.async_dienst("nacheinander", {"aktion": "stopp"})
+        await k.async_dienst("einstellungen", {"tv_ton": box})
+        assert k.ansicht["tv"]["ton"] == box and [a["id"] for a in k.ansicht["tv"]["auswahl_ton"]] == [box]
+        await k.async_dienst("einstellungen", {"tv_ton": ""})
+        assert k.ansicht["tv"]["ton"] == START
+
+    lauf(ablauf())

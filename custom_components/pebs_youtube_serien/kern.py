@@ -36,6 +36,7 @@ from .const import (
     DIENST_SERIE_AENDERN,
     DIENST_SERIE_ENTFERNEN,
     DIENST_SERIE_HINZUFUEGEN,
+    DIENST_WECHSELN,
     FILTER,
     GANZ_NEU_TAGE,
     GLEICHZEITIG,
@@ -57,6 +58,8 @@ from .quellen import QuellenFehler, YouTube
 from .texte import Beschreibungen
 
 _LOGGER = logging.getLogger(__name__)
+
+LAUTSTAERKE = 4 | 1024  # MediaPlayerEntityFeature: VOLUME_SET, VOLUME_STEP
 
 
 class SerienKern:
@@ -141,7 +144,8 @@ class SerienKern:
         rueck = self._rueck
         if rueck and dt_util.utcnow() - rueck["zeit"] > timedelta(minutes=RUECKGAENGIG_MINUTEN):
             rueck = self._rueck = None
-        return {"schluessel": bool(self._schluessel), "holt": bool(self._holt), "laeuft": self.laeuft,
+        return {"schluessel": bool(self._schluessel), "holt": bool(self._holt),
+                "laeuft": {**l, "nachbarn": self._nachbar_titel(l["serie"], l["folge"])} if (l := self.laeuft) else None,
                 "serien": [self._kurz(x) for x in self.daten["serien"]],
                 "rueckgaengig": {"serie": rueck["serie"], "anzahl": len(rueck["alt"]),
                                  "gesehen": rueck["gesehen"],
@@ -151,7 +155,7 @@ class SerienKern:
                 "auto": {"minuten": self.daten["minuten"], "mindestens": self._mindestens(), "am": self._alle_am()},
                 "reihe": self._reihe_ansicht(),
                 "tv": {**tv, "bereit": self._bereit(tv["start"]), "auswahl_start": self._auswahl("androidtv_remote"),
-                       "auswahl_status": self._auswahl("cast")}}
+                       "auswahl_status": self._auswahl("cast"), "auswahl_ton": self._auswahl_ton()}}
 
     def _ansicht(self, serie: dict[str, Any]) -> dict[str, Any]:
         """Abo mit allen Folgen. ``nr`` ändert sich mit jedem Neubau – daran erkennt die Karte, ob sie neu holen muss."""
@@ -297,6 +301,15 @@ class SerienKern:
             aus.append({"id": e.entity_id, "name": (s.name if s else "") or e.entity_id})
         return sorted(aus, key=lambda x: x["name"])
 
+    def _auswahl_ton(self) -> list[dict[str, str]]:
+        """Alles, was eine Lautstärke hat – der Ton kann auch aus einem Lautsprecher am Fernseher kommen."""
+        aus = []
+        for e in er.async_get(self.hass).entities.values():
+            s = self.hass.states.get(e.entity_id) if e.domain == "media_player" and not e.disabled_by else None
+            if s and int(s.attributes.get("supported_features") or 0) & LAUTSTAERKE:
+                aus.append({"id": e.entity_id, "name": s.name or e.entity_id})
+        return sorted(aus, key=lambda x: x["name"])
+
     def _tv(self) -> dict[str, str]:
         """Eingestellter TV; ohne Einstellung der einzige mit „Android TV Remote“ und sein Namensvetter bei Google Cast."""
         tv = self.daten["tv"]
@@ -308,7 +321,7 @@ class SerienKern:
         if not status and start:
             name = next((a["name"] for a in self._auswahl("androidtv_remote") if a["id"] == start), "")
             status = next((a["id"] for a in self._auswahl("cast") if name and a["name"] == name), "")
-        return {"start": start, "status": status}
+        return {"start": start, "status": status, "ton": tv.get("ton") or start}
 
     # ------------------------------------------------------------ Wiedergabe mitschreiben
 
@@ -448,7 +461,8 @@ class SerienKern:
         name = next((s.get("name") or "" for s in self.daten["serien"] if s["id"] == r["serie"]), "")
         return {"serie": r["serie"], "name": name, "startet": r["startet"], "offen": len(offen),
                 "rest": sum(max(0, f["dauer"] - f["stelle"]) for _, f in offen),
-                "naechste": {"titel": offen[0][1]["titel"], "abo": offen[0][0].get("name") or ""} if offen else None}
+                "naechste": {"titel": offen[0][1]["titel"], "abo": offen[0][0].get("name") or ""} if offen else None,
+                "vorherige": len(r["verlauf"]) > 1}
 
     @callback
     def _wecker_aus(self) -> None:
@@ -520,17 +534,26 @@ class SerienKern:
         except HomeAssistantError as err:
             _LOGGER.warning("Die nächste Folge lässt sich nicht starten: %s", err)
 
-    async def _reihe_weiter(self, r: dict[str, Any], *, einschalten: bool = True) -> dict[str, Any] | None:
-        """Älteste offene Folge starten. None: nichts mehr offen (oder inzwischen beendet)."""
+    async def _reihe_weiter(self, r: dict[str, Any], *, einschalten: bool = True,
+                            zurueck: bool = False) -> dict[str, Any] | None:
+        """Älteste offene Folge starten, mit ``zurueck`` die davor gespielte. None: nichts mehr offen (oder inzwischen beendet)."""
         self._wecker_aus()
         r["startet"] = True
         try:
             async with self._start_sperre:
-                offen = self._reihe_offen(r) if self._reihe is r else []
-                if not offen:
-                    return None
-                serie, folge = offen[0]
+                if zurueck:
+                    r["gespielt"].discard(r["verlauf"].pop()[1])  # die laufende kommt danach wieder
+                    sid, fid = r["verlauf"].pop()
+                    if (folge := self._folge(sid, fid)) is None:
+                        raise ServiceValidationError("Die vorherige Folge gibt es nicht mehr.")
+                    serie = self._serie(sid)
+                else:
+                    offen = self._reihe_offen(r) if self._reihe is r else []
+                    if not offen:
+                        return None
+                    serie, folge = offen[0]
                 r["gespielt"].add(folge["id"])
+                r["verlauf"].append((serie["id"], folge["id"]))
                 r.update(aktuell=(serie["id"], folge["id"]), rest=None, lief=False, zu_ende=False)
                 s = self._sitzung
                 if s and s.erkannt and s.lief and not s.fertig and (s.serie, s.folge) == r["aktuell"]:
@@ -559,7 +582,7 @@ class SerienKern:
             if not self._tv()["status"]:
                 raise ServiceValidationError("Dafür muss in den Einstellungen der Karte der Fernseher auch bei Google Cast "
                                              "ausgewählt sein – nur so ist das Ende einer Folge zu erkennen.")
-            self._reihe = {"serie": kennung, "gespielt": set(), "aktuell": ("", ""), "startet": False, "lebt": 0.0,
+            self._reihe = {"serie": kennung, "gespielt": set(), "verlauf": [], "aktuell": ("", ""), "startet": False, "lebt": 0.0,
                            "rest": None, "lief": False, "zu_ende": False, "vorher": ""}
         elif aktion != "weiter":
             raise ServiceValidationError("Aktion: start, weiter oder stopp.")
@@ -569,6 +592,41 @@ class SerienKern:
             self._reihe_beenden()
             raise ServiceValidationError("Es ist keine offene Folge mehr da.")
         return ergebnis
+
+    # ------------------------------------------------------------ Vorherige und nächste Folge
+
+    def _nachbar(self, serie_id: str, folge_id: str, richtung: int) -> dict[str, Any] | None:
+        """Folge darunter (1) oder darüber (-1) in der Liste des Abos, ohne Ausgelassenes."""
+        folgen = self._ansicht(self._serie(serie_id))["folgen"]
+        i = next((i for i, f in enumerate(folgen) if f["id"] == folge_id), None)
+        if i is None:
+            return None
+        return next((f for f in (folgen[i + 1:] if richtung > 0 else reversed(folgen[:i])) if not f["weg"]), None)
+
+    def _nachbar_titel(self, serie_id: str, folge_id: str) -> dict[str, str]:
+        return {name: (self._nachbar(serie_id, folge_id, n) or {}).get("titel") or ""
+                for name, n in (("vorherige", -1), ("naechste", 1))}
+
+    async def _d_wechseln(self, d: dict[str, Any]) -> dict[str, Any]:
+        """Am Fernseher zur nächsten oder vorherigen Folge – bei „Nacheinander“ in dessen Reihenfolge."""
+        richtung = d.get("richtung") or "naechste"
+        if richtung not in ("naechste", "vorherige"):
+            raise ServiceValidationError("Richtung: naechste oder vorherige.")
+        if self._start_sperre.locked():
+            raise ServiceValidationError("Es wird gerade schon eine Folge gestartet.")
+        if r := self._reihe:
+            if richtung == "naechste":
+                return await self._d_nacheinander({"aktion": "weiter"})
+            if len(r["verlauf"]) < 2:
+                raise ServiceValidationError("Das ist die erste Folge.")
+            return await self._reihe_weiter(r, zurueck=True) or {}
+        s = self._sitzung
+        if not s:
+            raise ServiceValidationError("Am Fernseher läuft gerade keine Folge aus deinen Abos.")
+        if not (f := self._nachbar(s.serie, s.folge, 1 if richtung == "naechste" else -1)):
+            raise ServiceValidationError("Das ist die letzte Folge der Liste." if richtung == "naechste"
+                                         else "Das ist die erste Folge der Liste.")
+        return await self._d_abspielen({"serie": s.serie, "folge": f["id"]})
 
     # ------------------------------------------------------------ Serien und Stand
 
@@ -758,7 +816,7 @@ class SerienKern:
             DIENST_LISTE_ANLEGEN: self._d_liste_anlegen, DIENST_LISTE_ENTFERNEN: self._d_liste_entfernen,
             DIENST_LISTE_VIDEOS: self._d_liste_videos, DIENST_NACHEINANDER: self._d_nacheinander,
             DIENST_SERIE_AENDERN: self._d_serie, DIENST_SERIE_ENTFERNEN: self._d_entfernen,
-            DIENST_SERIE_HINZUFUEGEN: self._d_hinzufuegen,
+            DIENST_SERIE_HINZUFUEGEN: self._d_hinzufuegen, DIENST_WECHSELN: self._d_wechseln,
         }[name](d)
 
     async def _d_abspielen(self, d: dict[str, Any]) -> dict[str, Any]:
@@ -833,22 +891,24 @@ class SerienKern:
             self.daten["minuten"] = minuten
         if "filter" in d:
             self.daten["filter"] = d["filter"]
-        if "tv_start" in d or "tv_status" in d:
+        if {"tv_start", "tv_status", "tv_ton"} & d.keys():
             self._tv_einstellen(d)
         self._speichern(bald=True)
         return {"tv": self._tv(), "minuten": self.daten["minuten"], "filter": self.daten["filter"]}
 
     def _tv_einstellen(self, d: dict[str, Any]) -> None:
-        for feld, plattform in (("tv_start", "androidtv_remote"), ("tv_status", "cast")):
+        for feld, auswahl in (("tv_start", lambda: self._auswahl("androidtv_remote")),
+                              ("tv_status", lambda: self._auswahl("cast")), ("tv_ton", self._auswahl_ton)):
             if feld not in d:
                 continue
             wert = str(d[feld] or "")
-            if wert and wert not in {a["id"] for a in self._auswahl(plattform)}:
+            if wert and wert != self.daten["tv"].get(feld.removeprefix("tv_")) and wert not in {a["id"] for a in auswahl()}:
                 raise ServiceValidationError(f"„{wert}“ ist kein passender Fernseher.")
             self.daten["tv"][feld.removeprefix("tv_")] = wert
-        self._sitzung = None
-        self._reihe_beenden()
-        self._tv_beobachten()
+        if "tv_start" in d or "tv_status" in d:
+            self._sitzung = None
+            self._reihe_beenden()
+            self._tv_beobachten()
 
     async def _d_hinzufuegen(self, d: dict[str, Any]) -> dict[str, Any]:
         link = str(d.get("link") or "").strip()

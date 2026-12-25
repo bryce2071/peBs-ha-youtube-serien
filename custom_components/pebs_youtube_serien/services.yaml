@@ -111,6 +111,11 @@ einstellungen:
           filter:
             integration: cast
             domain: media_player
+    tv_ton:
+      selector:
+        entity:
+          filter:
+            domain: media_player
     minuten:
       selector:
         number:
@@ -198,3 +203,12 @@ liste_videos:
     entfernen:
       selector:
         boolean: {}
+wechseln:
+  fields:
+    richtung:
+      selector:
+        select:
+          options:
+          - naechste
+          - vorherige
+          translation_key: richtung

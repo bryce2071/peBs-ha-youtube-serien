@@ -6,7 +6,7 @@
  * Änderungen über …/abonnieren, Aktionen über die Dienste.
  * Optionen: serie (Name oder Kennung, zeigt nur diese), titel.
  */
-const VERSION = "1.8.0";
+const VERSION = "1.9.0";
 const DOMAIN = "pebs_youtube_serien";
 const HERKUNFT = "peBs YouTube-Serien";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -1504,7 +1504,10 @@ class PebsYoutubeSerienKarte extends HTMLElement {
   set hass(hass) {
     const erst = !this._hass;
     this._hass = hass;
-    if (erst) { this._laden(); this._abonnieren(); }
+    if (erst) { this._laden(); this._abonnieren(); return; }
+    // Fernseher an oder aus, Lautstärke: steht nicht in den eigenen Daten
+    const tv = this._d?.tv, z = tv && [hass.states?.[tv.start], hass.states?.[tv.ton]];
+    if (z && (z[0] !== this._tvStand?.[0] || z[1] !== this._tvStand?.[1])) { this._tvStand = z; this._setzen("laeuft", this._laeuft()); }
   }
 
   connectedCallback() { if (this._hass && !this._abo) { this._laden(); this._abonnieren(); } }
@@ -1563,7 +1566,8 @@ class PebsYoutubeSerienKarte extends HTMLElement {
   /* Nur die laufende Stelle hat sich geändert – ohne die ganze Folgenliste neu zu holen */
   _stelle(l) {
     if (!this._d) return;
-    this._d.laeuft = l;
+    const alt = this._d.laeuft;
+    this._d.laeuft = l && alt?.folge === l.folge ? { ...l, nachbarn: alt.nachbarn } : l;
     for (const f of l ? [...(this._voll?.id === l.serie ? this._voll.folgen : []), ...(this._listenVoll?.videos || [])] : []) {
       if (f.id === l.folge && !f.gesehen && l.stelle >= f.stelle) { f.stelle = l.stelle; f.geschaetzt = l.geschaetzt; }
     }
@@ -1730,7 +1734,7 @@ class PebsYoutubeSerienKarte extends HTMLElement {
     if (r) {
       const n = r.naechste;
       return `<div class="laeuft"><ha-icon icon="mdi:playlist-play"></ha-icon><div><small>Nacheinander: ${r.serie ? esc(r.name) : "alle Abos"}</small><b>${r.startet ? "Nächste Folge startet …" : n ? `Danach: ${esc(n.titel)}` : "Das ist die letzte Folge"}</b>${n ? `<small>${r.serie ? "" : `${esc(n.abo)} · `}noch ${zahl(r.offen)} ${r.offen === 1 ? "Folge" : "Folgen"}, ${spanne(r.rest)}</small>` : ""}</div>
-        <div class="knoepfe">${n ? `<button type="button" class="knopf flach klein" data-aktion="reihe" data-wert="weiter"><ha-icon icon="mdi:skip-next"></ha-icon><span>Nächste</span></button>` : ""}<button type="button" class="knopf flach klein" data-aktion="reihe" data-wert="stopp"><ha-icon icon="mdi:stop"></ha-icon><span>Beenden</span></button></div></div>`;
+        <div class="knoepfe">${n && !this._d.laeuft ? `<button type="button" class="knopf flach klein" data-aktion="reihe" data-wert="weiter"><ha-icon icon="mdi:skip-next"></ha-icon><span>Nächste</span></button>` : ""}<button type="button" class="knopf flach klein" data-aktion="reihe" data-wert="stopp"><ha-icon icon="mdi:stop"></ha-icon><span>Beenden</span></button></div></div>`;
     }
     const wer = s ? [s] : alle ? this._d.serien.filter((x) => x.in_allen) : [];
     const n = wer.reduce((x, y) => x + y.anzahl - y.gesehen, 0);
@@ -1906,11 +1910,29 @@ class PebsYoutubeSerienKarte extends HTMLElement {
       ${admin ? `<button type="button" class="knopf flach klein" data-aktion="serie-weg" data-serie="${esc(s.id)}">${this._wegFrage === s.id ? "Wirklich entfernen?" : "Abo entfernen"}</button>` : ""}</div></section>`;
   }
 
+  _tvAn() { const z = this._hass?.states?.[this._d?.tv?.start]?.state; return !!z && !["off", "standby", "unavailable", "unknown"].includes(z); }
+
+  /* Was gerade läuft, dazu die Fernbedienung – die gibt es, solange der Fernseher an ist */
   _laeuft() {
-    const l = this._d.laeuft;
-    if (!l) return "";
-    return `<div class="laeuft"><ha-icon icon="${l.spielt ? "mdi:play-circle" : "mdi:pause-circle"}"></ha-icon><div><small>${l.spielt ? "Läuft gerade am Fernseher" : "Angehalten am Fernseher"}</small><b>${esc(l.titel)}</b><small>${l.geschaetzt ? "ca. " : ""}${zeit(l.stelle)} von ${zeit(l.dauer)} · noch ${zeit(l.dauer - l.stelle)}</small></div>
-      <button type="button" class="knopf flach klein" data-aktion="pause"><ha-icon icon="${l.spielt ? "mdi:pause" : "mdi:play"}"></ha-icon><span>${l.spielt ? "Pause" : "Weiter"}</span></button></div>`;
+    const l = this._d.laeuft, r = this._d.reihe, an = this._tvAn();
+    if (!l && !an) return "";
+    const knopf = (daten, icon, text, mehr = "") => `<button type="button" class="knopf flach klein" ${daten} title="${text}"${mehr}><ha-icon icon="${icon}"></ha-icon><span>${text}</span></button>`;
+    const kopf = l ? `<ha-icon icon="${l.spielt ? "mdi:play-circle" : "mdi:pause-circle"}"></ha-icon><div><small>${l.spielt ? "Läuft gerade am Fernseher" : "Angehalten am Fernseher"}</small><b>${esc(l.titel)}</b><small>${l.geschaetzt ? "ca. " : ""}${zeit(l.stelle)} von ${zeit(l.dauer)} · noch ${zeit(l.dauer - l.stelle)}</small></div>`
+      : `<ha-icon icon="mdi:television"></ha-icon><div><b>Fernseher ist an</b></div>`;
+    // Ohne Nachbarn (kommen erst mit der nächsten ganzen Ansicht) bleiben die Knöpfe benutzbar
+    const vor = r ? r.vorherige : l?.nachbarn?.vorherige !== "", nach = r ? !!r.naechste : l?.nachbarn?.naechste !== "";
+    const wechsel = (richtung, icon, text, geht) => knopf(`data-pebs-ak data-aktion="wechseln" data-wert="${richtung}"`, icon, text, geht ? "" : " disabled");
+    const folgen = l ? `<div class="fb">${wechsel("vorherige", "mdi:skip-previous", "Vorherige", vor)}${knopf(`data-aktion="pause"`, l.spielt ? "mdi:pause" : "mdi:play", l.spielt ? "Pause" : "Weiter")}${wechsel("naechste", "mdi:skip-next", "Nächste", nach)}</div>` : "";
+    return `<div class="laeuft fern">${kopf}${folgen}${an ? `<div class="fb">${this._ton()}${knopf(`data-aktion="tv-aus"`, "mdi:power", "TV aus")}</div>` : ""}</div>`;
+  }
+
+  /* Lautstärke: Prozent nur, wenn das Gerät sie auch meldet und annimmt (nur Tasten: kein echter Wert) */
+  _ton() {
+    const z = this._hass.states?.[this._d.tv.ton], a = z?.attributes || {}, kann = (n) => !!((a.supported_features || 0) & n);
+    if (!z || z.state === "unavailable" || !(kann(4) || kann(1024))) return "";
+    const rund = (wert, icon, text, an) => `<button type="button" class="knopf flach klein rund${an ? " an" : ""}" data-aktion="ton" data-wert="${wert}" title="${text}" aria-label="${text}"><ha-icon icon="${icon}"></ha-icon></button>`;
+    const wert = a.is_volume_muted ? "Stumm" : kann(4) && typeof a.volume_level === "number" ? `${Math.round(a.volume_level * 100)} %` : "Ton";
+    return `<span class="ton">${kann(8) ? rund("stumm", a.is_volume_muted ? "mdi:volume-off" : "mdi:volume-high", a.is_volume_muted ? "Ton wieder an" : "Stumm", a.is_volume_muted) : ""}${rund("leiser", "mdi:minus", "Leiser")}<b>${wert}</b>${rund("lauter", "mdi:plus", "Lauter")}</span>`;
   }
 
   _balken(f) { return f.stelle > 0 && !f.gesehen ? `<span class="balken"><span style="width:${Math.min(100, (f.stelle / f.dauer) * 100).toFixed(1)}%"></span></span>` : ""; }
@@ -2025,6 +2047,7 @@ class PebsYoutubeSerienKarte extends HTMLElement {
       <p class="leise">Name, Filter und Entfernen findest du in jedem Abo oben rechts über das Zahnrad.</p></section>
       <section><h3>Fernseher</h3><label>Starten über (Android TV Remote) ${wahl("tv_start", tv.start, tvListe(tv.auswahl_start), "bitte wählen")}</label>
       <label>Stelle lesen über (Google Cast) ${wahl("tv_status", tv.status, tvListe(tv.auswahl_status), "bitte wählen")}</label>
+      <label>Lautstärke regeln über ${wahl("tv_ton", tv.ton === tv.start ? "" : tv.ton, tvListe(tv.auswahl_ton.filter((x) => x.id !== tv.start)), "Fernseher selbst")}</label>
       ${admin ? `<div class="knoepfe"><button type="button" class="knopf klein" data-aktion="tv">Speichern</button></div>` : ""}</section>
       <section><h3>Standardansicht</h3><p>Beim Öffnen zeigt ein Abo diese Folgen:</p><div class="chips">${Object.entries(FILTER).map(([id, text]) => `<button type="button" class="chip${d.filter === id ? " an" : ""}" data-aktion="standard" data-wert="${id}" aria-pressed="${d.filter === id}"${admin ? "" : " disabled"}>${text}</button>`).join("")}</div><p class="leise">Gilt für alle Abos und auf allen Geräten.${admin ? "" : " Ändern kann das nur ein Administrator."}</p></section>
       ${this._config?.serie ? "" : `<section><h3>Zurück zur Übersicht</h3><p>„Alle Abos“ führt in der Liste zurück an diese Stelle:</p><div class="chips">${Object.entries(RUECKSPRUNG).map(([id, text]) => `<button type="button" class="chip${this._ruecksprung === id ? " an" : ""}" data-aktion="ruecksprung" data-wert="${id}" aria-pressed="${this._ruecksprung === id}">${text}</button>`).join("")}</div><p class="leise">Gilt sofort und nur für dieses Gerät.</p></section>`}`;
@@ -2046,6 +2069,10 @@ class PebsYoutubeSerienKarte extends HTMLElement {
       <li>Soll ein Abo bei „alle Abos“ nicht dabei sein, z. B. eine lange Serie: im Abo über das Zahnrad „Mitspielen …“ ausschalten. Dann zählt es auch bei der großen Zahl in der Übersicht nicht mit (neu in 1.7).</li>
       <li><b>„Nächste“</b> überspringt die laufende Folge, sie bleibt offen. <b>„Beenden“</b> lässt sie zu Ende laufen, danach kommt nichts mehr.</li>
       <li>Es endet auch, wenn du den Fernseher ausschaltest, dort länger etwas anderes schaust, selbst eine Folge startest oder Home Assistant neu startet.</li></ul>`)
+      + e("fernbedienung", "Fernbedienung (neu in 1.9)", `<ul>
+      <li>Sie erscheint oben, solange der Fernseher an ist. <b>„TV aus“</b> schaltet ihn aus, die Stelle der Folge bleibt gespeichert.</li>
+      <li><b>− und +</b> ändern die Lautstärke, das Lautsprecher-Symbol schaltet stumm. Kommt der Ton aus einem anderen Gerät, z. B. einer Soundbar: Zahnrad in der Übersicht → Fernseher → „Lautstärke regeln über“.</li>
+      <li><b>„Vorherige“ und „Nächste“</b> starten die Folge darüber oder darunter in der Liste des Abos, so wie sie dort sortiert ist, auch schon gesehene. Läuft „Nacheinander abspielen“, geht es in dessen Reihenfolge vor und zurück.</li></ul>`)
       + e("listen", "Eigene Listen (neu in 1.4)", `<ul>
       <li><b>+</b> neben einem Video öffnet deine Listen: antippen fügt hinzu, noch einmal antippen nimmt wieder heraus. Dort lässt sich auch gleich eine neue Liste anlegen. Ein Listen-Symbol statt + heißt: Das Video steht schon in einer Liste.</li>
       <li><b>Mehrere auswählen:</b> im Abo über der Folgenliste einschalten, Videos antippen und unten auf „Hinzufügen“.</li>
@@ -2199,6 +2226,13 @@ class PebsYoutubeSerienKarte extends HTMLElement {
       this._filterFrei = true;
       this._sp.speichern(el, () => this._dienst("einstellungen", { filter: el.dataset.wert }));
     } else if (a === "pause") this._hass.callService("media_player", "media_play_pause", { entity_id: this._d.tv.status }).catch(() => {});
+    else if (a === "wechseln") ak.aktualisieren(el, () => this._dienst("wechseln", { richtung: el.dataset.wert }), { laeuft: "Startet …", ok: "Gestartet", fehler: "Nicht gestartet" });
+    else if (a === "tv-aus") this._sp.speichern(el, async () => { await this._hass.callService("media_player", "turn_off", { entity_id: this._d.tv.start }); return true; }, { laeuft: "Wird ausgeschaltet …", ok: "✓ Aus", fehler: "✗ Nicht ausgeschaltet" });
+    else if (a === "ton") {
+      const ton = this._d.tv.ton, w = el.dataset.wert;
+      this._hass.callService("media_player", w === "stumm" ? "volume_mute" : w === "lauter" ? "volume_up" : "volume_down",
+        { entity_id: ton, ...(w === "stumm" ? { is_volume_muted: !this._hass.states[ton]?.attributes?.is_volume_muted } : {}) }).catch(() => {}); // Fehler meldet Home Assistant selbst
+    }
     else if (a === "folge") this._sp.speichern(el, () => this._dienst("folge_aendern", { serie, folge, [el.dataset.feldName]: el.dataset.wert === "1" }));
     else if (a === "stelle") {
       this._sp.speichern(el, async () => {
@@ -2235,7 +2269,7 @@ class PebsYoutubeSerienKarte extends HTMLElement {
       }
       this._wegFrage = "";
       this._sp.speichern(el, () => this._dienst("serie_entfernen", { serie }), { laeuft: "Wird entfernt …", ok: "✓ Entfernt", fehler: "✗ Nicht entfernt" }).then(() => { if (!this._serie()) this._gehe("abos"); });
-    } else if (a === "tv") this._sp.speichern(el, () => this._dienst("einstellungen", { tv_start: this._wert("tv_start"), tv_status: this._wert("tv_status") }));
+    } else if (a === "tv") this._sp.speichern(el, () => this._dienst("einstellungen", { tv_start: this._wert("tv_start"), tv_status: this._wert("tv_status"), tv_ton: this._wert("tv_ton") }));
   }
 
   _css() {
@@ -2270,6 +2304,7 @@ class PebsYoutubeSerienKarte extends HTMLElement {
       .anzahl { display: flex; align-items: center; gap: 12px; background: color-mix(in srgb, var(--akzent) 14%, transparent); border-radius: 12px; padding: 8px 14px; margin: 10px 0; } .anzahl > b { font-size: 32px; line-height: 1.1; color: var(--akzent); } .anzahl > div { display: flex; flex-direction: column; } .anzahl span { font-size: 15px; font-weight: 600; } .anzahl.null { background: var(--wash); } .anzahl.null > b { color: var(--ink2); }
       .auto { display: flex; align-items: center; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; font-size: 13px; color: var(--ink2); margin: 8px 0; } .auto b { color: var(--ink); font-weight: 500; } .auto-feld { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; } .auto-feld input { width: 84px; margin: 0 2px; } .auto > small { flex-basis: 100%; }
       .reihe-start { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; margin: 10px 0; } #reihe .laeuft { flex-wrap: wrap; } #reihe .laeuft > div:first-of-type { flex: 1 1 200px; } #reihe .laeuft .knoepfe { flex: none; flex-direction: row; margin: 0; } .rest { color: var(--akzent); font-weight: 600; }
+      .fern { flex-wrap: wrap; } .fern > div:first-of-type { flex: 1 1 220px; } .laeuft > .fb { display: flex; flex-direction: row; flex: 0 0 auto; flex-wrap: wrap; align-items: center; gap: 6px 10px; } .fb .knopf:disabled { opacity: .45; cursor: default; } .ton { display: inline-flex; align-items: center; gap: 4px; } .ton b { min-width: 48px; text-align: center; } .knopf.rund { min-width: 42px; min-height: 42px; padding: 0; justify-content: center; border-radius: 50%; }
       .summe { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--ink2); font-size: 13px; margin: 8px 0; }
       .gruppe { margin: 14px 0 2px; padding: 0 4px 4px; font-size: 15px; color: var(--akzent); border-bottom: 1px solid var(--rand); } .zeile.abo { border-bottom: 1px solid var(--rand); } .abo .offen { display: inline-block; min-width: 20px; margin-left: 6px; padding: 2px 10px; border-radius: 999px; background: var(--akzent); color: var(--text-primary-color, #fff); font-size: 20px; line-height: 1.25; font-weight: 700; text-align: center; vertical-align: middle; } .abo .offen.null { min-width: 0; padding: 0 7px; background: var(--wash); color: var(--ink2); font-size: 13px; font-weight: 400; } .zeile.abo.hat-neue { background: color-mix(in srgb, var(--akzent) 12%, transparent); box-shadow: inset 4px 0 0 var(--akzent); padding-left: 12px; } .abo .z-text b { font-size: 15px; }
       .eine { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; } .rot { color: var(--rot); } .dreht { animation: dreht 1.1s linear infinite; } @keyframes dreht { to { transform: rotate(360deg); } } @media (prefers-reduced-motion: reduce) { .dreht { animation: none; } }

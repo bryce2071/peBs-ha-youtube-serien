@@ -45,6 +45,12 @@
         "weiter": "Nächste Folge",
         "stopp": "Beenden"
       }
+    },
+    "richtung": {
+      "options": {
+        "naechste": "Nächste Folge",
+        "vorherige": "Vorherige Folge"
+      }
     }
   },
   "services": {
@@ -192,6 +198,10 @@
           "name": "Fernseher für die Stelle",
           "description": "Aus der Integration Google Cast."
         },
+        "tv_ton": {
+          "name": "Lautstärke über",
+          "description": "Das Gerät, aus dem der Ton kommt. Leer: der Fernseher selbst."
+        },
         "minuten": {
           "name": "Aktualisieren alle … Minuten",
           "description": "0: nie von selbst."
@@ -299,6 +309,16 @@
         "aktion": {
           "name": "Aktion",
           "description": "Starten, zur nächsten Folge springen oder nach der laufenden Folge aufhören."
+        }
+      }
+    },
+    "wechseln": {
+      "name": "Folge wechseln",
+      "description": "Startet am Fernseher die nächste oder vorherige Folge der Liste.",
+      "fields": {
+        "richtung": {
+          "name": "Richtung",
+          "description": "Nächste oder vorherige Folge."
         }
       }
     }
