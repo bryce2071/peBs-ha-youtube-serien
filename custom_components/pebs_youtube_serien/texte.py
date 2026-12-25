@@ -16,14 +16,21 @@ import zlib
 MAX_AUSZUEGE = 300
 
 
-def _zeichen(z: str) -> str:
-    klein = unicodedata.normalize("NFD", z)[0].lower()
-    return klein if len(klein) == 1 else klein[0]
+class _Tabelle(dict):
+    """Je Zeichen nur einmal umrechnen – ``translate`` ist damit auch bei Tausenden Texten schnell."""
+
+    def __missing__(self, code: int) -> str:
+        klein = unicodedata.normalize("NFD", chr(code))[0].lower()[0]
+        self[code] = klein
+        return klein
+
+
+_TABELLE = _Tabelle()
 
 
 def suchform(text: str) -> str:
     """Kleinbuchstaben ohne Akzente, Zeichen für Zeichen – Fundstellen passen so auch im Original."""
-    return "".join(map(_zeichen, unicodedata.normalize("NFC", text)))
+    return unicodedata.normalize("NFC", text).translate(_TABELLE)
 
 
 def auszug(text: str, wort: str) -> str:
@@ -42,6 +49,8 @@ class Beschreibungen:
 
     def _auf(self) -> sqlite3.Connection:
         db = sqlite3.connect(self._pfad, timeout=30)
+        db.execute("PRAGMA journal_mode=WAL")  # Suchen und Nachladen stören sich nicht
+        db.execute("PRAGMA synchronous=NORMAL")
         db.execute("CREATE TABLE IF NOT EXISTS texte (id TEXT PRIMARY KEY, text BLOB NOT NULL, such TEXT NOT NULL)")
         return db
 
@@ -85,4 +94,5 @@ class Beschreibungen:
         return treffer
 
     def loeschen(self) -> None:
-        Path(self._pfad).unlink(missing_ok=True)
+        for ende in ("", "-wal", "-shm"):
+            Path(self._pfad + ende).unlink(missing_ok=True)
