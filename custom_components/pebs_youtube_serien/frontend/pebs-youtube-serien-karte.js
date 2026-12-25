@@ -6,7 +6,7 @@
  * Änderungen über …/abonnieren, Aktionen über die Dienste.
  * Optionen: serie (Name oder Kennung, zeigt nur diese), titel.
  */
-const VERSION = "1.10.1";
+const VERSION = "1.11.0";
 const DOMAIN = "pebs_youtube_serien";
 const HERKUNFT = "peBs YouTube-Serien";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -30,6 +30,9 @@ const zeitpunkt = (iso) => {
 const datum = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" }); };
 const bild = (id) => `https://i.ytimg.com/vi/${encodeURIComponent(id)}/mqdefault.jpg`;
 const ytLink = (f, vonVorn) => `https://www.youtube.com/watch?v=${encodeURIComponent(f.id)}${f.stelle && !vonVorn ? `&t=${f.stelle}s` : ""}`;
+const GERAET_HOECHSTENS = 50; // mehr Videos nimmt YouTube in einem Link nicht an
+/* Mehrere Folgen nacheinander in der YouTube-App; eine einzelne geht an ihrer Stelle weiter */
+const ytReihe = (folgen) => (folgen.length === 1 ? ytLink(folgen[0]) : `https://www.youtube.com/watch_videos?video_ids=${folgen.slice(0, GERAET_HOECHSTENS).map((f) => encodeURIComponent(f.id)).join(",")}`);
 const zahl = (n) => (Number(n) || 0).toLocaleString("de-DE");
 const ABO_SORTIERUNG = { name: "A–Z", video: "Neuestes Video", neu: "Hinzugefügt" };
 const FILTER = { offen: "Offen", alle: "Alle", gesehen: "Gesehen" };
@@ -1740,7 +1743,11 @@ class PebsYoutubeSerienKarte extends HTMLElement {
     const n = wer.reduce((x, y) => x + y.anzahl - y.gesehen, 0);
     if (!n) return "";
     const ohne = s ? 0 : this._d.serien.filter((x) => !x.in_allen && x.anzahl > x.gesehen).length;
-    return `<div class="reihe-start"><button type="button" class="knopf" data-aktion="reihe" data-wert="start" data-serie="${esc(s?.id || "")}"><ha-icon icon="mdi:playlist-play"></ha-icon><span>${n === 1 ? "Offene Folge" : `Alle ${zahl(n)} offenen nacheinander`} abspielen</span></button><small>Älteste zuerst · ${spanne(wer.reduce((x, y) => x + y.rest_sekunden, 0))}${ohne ? ` · ohne ${zahl(ohne)} ${ohne === 1 ? "Abo" : "Abos"}` : ""}</small></div>`;
+    // Auf diesem Gerät: ein Link, aus dem YouTube selbst eine Wiedergabeliste macht
+    const offen = s ? (this._folgen(s) || []).filter((f) => !f.weg && !f.gesehen).sort((x, y) => (x.datum < y.datum ? -1 : x.datum > y.datum ? 1 : x.id < y.id ? -1 : 1)) : this._d.offen_alle || [];
+    const geraet = offen.length ? `<a class="knopf flach" href="${esc(ytReihe(offen))}" target="_blank" rel="noopener"><ha-icon icon="mdi:cellphone-play"></ha-icon><span>Auf diesem Gerät</span></a>` : "";
+    return `<div class="reihe-start"><b>${n === 1 ? "Offene Folge" : `Alle ${zahl(n)} offenen nacheinander`} abspielen</b><small>Älteste zuerst · ${spanne(wer.reduce((x, y) => x + y.rest_sekunden, 0))}${ohne ? ` · ohne ${zahl(ohne)} ${ohne === 1 ? "Abo" : "Abos"}` : ""}${n > GERAET_HOECHSTENS ? ` · auf diesem Gerät die ersten ${GERAET_HOECHSTENS}` : ""}</small>
+      <div class="knoepfe"><button type="button" class="knopf" data-aktion="reihe" data-wert="start" data-serie="${esc(s?.id || "")}"><ha-icon icon="mdi:television-play"></ha-icon><span>Am Fernseher</span></button>${geraet}</div></div>`;
   }
 
   /* Zurück in der Übersicht: die Zeile wieder genau dorthin rücken, wo die angetippte auf dem Bildschirm stand */
@@ -2066,11 +2073,12 @@ class PebsYoutubeSerienKarte extends HTMLElement {
       <li><b>Sortieren:</b> „A–Z“ mit Buchstaben als Zwischenüberschrift (Sonderzeichen am Anfang zählen nicht), „Neuestes Video“ oder „Hinzugefügt“ (zuletzt hinzugefügte oben). Die Auswahl merkt sich dieses Gerät.</li>
       <li><b>Alle als gesehen markieren:</b> in der Übersicht für alle Abos, im Abo nur für dieses. <b>Neu in 1.10:</b> Abos, bei denen im Zahnrad „Mitspielen …“ ausgeschaltet ist, bleiben in der Übersicht unberührt. Danach zählt die Zahl neben dem Namen nur noch neue Videos. „Alle als ungesehen markieren“ (neu in 1.4) macht im Abo das Gegenteil. 10 Minuten lang lässt sich beides zurücknehmen, solange Home Assistant nicht neu startet.</li></ul>`)
       + e("reihe", "Nacheinander abspielen (neu in 1.6)", `<ul>
-      <li>Der Knopf <b>„Alle … offenen nacheinander abspielen“</b> startet am Fernseher die älteste nicht gesehene Folge. Ist sie zu Ende, startet von selbst die nächste – immer nach Datum, auch wenn die Liste „Neueste zuerst“ zeigt.</li>
+      <li>Unter <b>„Alle … offenen nacheinander abspielen“</b> wählst du, wo es läuft. <b>„Am Fernseher“</b> schaltet ihn bei Bedarf ein und startet die älteste nicht gesehene Folge. Ist sie zu Ende, startet von selbst die nächste – immer nach Datum, auch wenn die Liste „Neueste zuerst“ zeigt.</li>
+      <li><b>„Auf diesem Gerät“ (neu in 1.11)</b> öffnet die offenen Folgen als Wiedergabeliste bei YouTube, der Fernseher bleibt aus. YouTube nimmt höchstens ${GERAET_HOECHSTENS} auf einmal und beginnt die erste Folge immer von vorn. Was du dort schaust, erfährt Home Assistant nicht: Hake es danach selbst ab, z. B. mit „Alle als gesehen markieren“.</li>
       <li>Im Abo läuft nur dieses, in der Übersicht laufen <b>alle Abos</b> gemischt. Angefangene Folgen gehen an der gespeicherten Stelle weiter.</li>
       <li>Soll ein Abo bei „alle Abos“ nicht dabei sein, z. B. eine lange Serie: im Abo über das Zahnrad „Mitspielen …“ ausschalten. Dann zählt es auch bei der großen Zahl in der Übersicht nicht mit (neu in 1.7).</li>
-      <li><b>„Nächste“</b> überspringt die laufende Folge, sie bleibt offen. <b>„Beenden“</b> lässt sie zu Ende laufen, danach kommt nichts mehr.</li>
-      <li>Es endet auch, wenn du den Fernseher ausschaltest, dort länger etwas anderes schaust, selbst eine Folge startest oder Home Assistant neu startet.</li></ul>`)
+      <li>Am Fernseher: <b>„Nächste“</b> überspringt die laufende Folge, sie bleibt offen. <b>„Beenden“</b> lässt sie zu Ende laufen, danach kommt nichts mehr.</li>
+      <li>Am Fernseher endet es auch, wenn du den Fernseher ausschaltest, dort länger etwas anderes schaust, selbst eine Folge startest oder Home Assistant neu startet.</li></ul>`)
       + e("fernbedienung", "Fernbedienung (neu in 1.9)", `<ul>
       <li>Sie erscheint oben, solange der Fernseher an ist. <b>„TV aus“</b> schaltet ihn aus, die Stelle der Folge bleibt gespeichert.</li>
       <li><b>− und +</b> ändern die Lautstärke, das Lautsprecher-Symbol schaltet stumm. Kommt der Ton aus einem anderen Gerät, z. B. einer Soundbar: Zahnrad in der Übersicht → Fernseher → „Lautstärke regeln über“.</li>
@@ -2305,7 +2313,7 @@ class PebsYoutubeSerienKarte extends HTMLElement {
       .blaettern { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 6px; margin-bottom: 10px; } .blaettern .knopf { min-width: 0; min-height: 38px; } .blatt span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .blatt ha-icon { flex: none; } .blatt.vor { justify-self: start; max-width: 100%; } .blatt.nach { justify-self: end; max-width: 100%; flex-direction: row-reverse; } .blatt:disabled { opacity: .45; cursor: default; } .knopf.an { background: var(--wash); border-color: var(--akzent); } .knopf.warnung { color: var(--rot); border-color: var(--rot); } .kanal { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; flex: none; } .titel span { overflow-wrap: anywhere; }
       .anzahl { display: flex; align-items: center; gap: 12px; background: color-mix(in srgb, var(--akzent) 14%, transparent); border-radius: 12px; padding: 8px 14px; margin: 10px 0; } .anzahl > b { font-size: 32px; line-height: 1.1; color: var(--akzent); } .anzahl > div { display: flex; flex-direction: column; } .anzahl span { font-size: 15px; font-weight: 600; } .anzahl.null { background: var(--wash); } .anzahl.null > b { color: var(--ink2); }
       .auto { display: flex; align-items: center; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; font-size: 13px; color: var(--ink2); margin: 8px 0; } .auto b { color: var(--ink); font-weight: 500; } .auto-feld { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; } .auto-feld input { width: 84px; margin: 0 2px; } .auto > small { flex-basis: 100%; }
-      .reihe-start { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; margin: 10px 0; } #reihe .laeuft { flex-wrap: wrap; } #reihe .laeuft > div:first-of-type { flex: 1 1 200px; } #reihe .laeuft .knoepfe { flex: none; flex-direction: row; margin: 0; } .rest { color: var(--akzent); font-weight: 600; }
+      .reihe-start { display: flex; flex-direction: column; gap: 2px; margin: 10px 0; } .reihe-start .knoepfe { margin: 6px 0 0; } #reihe .laeuft { flex-wrap: wrap; } #reihe .laeuft > div:first-of-type { flex: 1 1 200px; } #reihe .laeuft .knoepfe { flex: none; flex-direction: row; margin: 0; } .rest { color: var(--akzent); font-weight: 600; }
       .fern { flex-wrap: wrap; } .fern > div:first-of-type { flex: 1 1 220px; } .laeuft > .fb { display: flex; flex-direction: row; flex: 0 0 auto; flex-wrap: wrap; align-items: center; gap: 6px 10px; } .fb .knopf:disabled { opacity: .45; cursor: default; } .ton { display: inline-flex; align-items: center; gap: 4px; } .ton b { min-width: 48px; text-align: center; } .knopf.rund { min-width: 42px; min-height: 42px; padding: 0; justify-content: center; border-radius: 50%; }
       .summe { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--ink2); font-size: 13px; margin: 8px 0; }
       .gruppe { margin: 14px 0 2px; padding: 0 4px 4px; font-size: 15px; color: var(--akzent); border-bottom: 1px solid var(--rand); } .zeile.abo { border-bottom: 1px solid var(--rand); } .abo .offen { display: inline-block; min-width: 14px; margin-left: 6px; padding: 1px 8px; border-radius: 999px; background: var(--akzent); color: var(--text-primary-color, #fff); font-size: 15px; line-height: 1.25; font-weight: 700; text-align: center; vertical-align: middle; } .abo .offen.null { min-width: 0; padding: 0 7px; background: var(--wash); color: var(--ink2); font-size: 13px; font-weight: 400; } .zeile.abo.hat-neue { background: color-mix(in srgb, var(--akzent) 12%, transparent); box-shadow: inset 4px 0 0 var(--akzent); padding-left: 12px; } .abo .z-text b { font-size: 15px; }

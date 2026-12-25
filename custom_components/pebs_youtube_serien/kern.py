@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import nullcontext
 from datetime import datetime, timedelta
+import heapq
 import logging
 import math
 from typing import Any
@@ -39,6 +40,7 @@ from .const import (
     DIENST_WECHSELN,
     FILTER,
     GANZ_NEU_TAGE,
+    GERAET_HOECHSTENS,
     GLEICHZEITIG,
     REIHE_ENDE_SEKUNDEN,
     REIHE_GEDULD_SEKUNDEN,
@@ -153,7 +155,7 @@ class SerienKern:
                 if rueck else None,
                 "listen": [self._liste_kurz(x) for x in self.daten["listen"]], "filter": self.daten["filter"],
                 "auto": {"minuten": self.daten["minuten"], "mindestens": self._mindestens(), "am": self._alle_am()},
-                "reihe": self._reihe_ansicht(),
+                "reihe": self._reihe_ansicht(), "offen_alle": self._offen_geraet(),
                 "tv": {**tv, "bereit": self._bereit(tv["start"]), "auswahl_start": self._auswahl("androidtv_remote"),
                        "auswahl_status": self._auswahl("cast"), "auswahl_ton": self._auswahl_ton()}}
 
@@ -452,6 +454,12 @@ class SerienKern:
         """Was noch kommt, das älteste zuerst. Neue Videos, die unterwegs dazukommen, sind dabei."""
         offen = [x for x in self._offene(self._reihe_serien(r["serie"])) if x[1]["id"] not in r["gespielt"]]
         return sorted(offen, key=lambda x: (x[1]["datum"], x[1]["id"]))
+
+    def _offen_geraet(self) -> list[dict[str, Any]]:
+        """Die ältesten offenen Folgen aller mitspielenden Abos – daraus macht die Karte den Link für „Auf diesem Gerät“."""
+        offen = heapq.nsmallest(GERAET_HOECHSTENS, (f for _, f in self._offene(self._reihe_serien(""))),
+                                key=lambda f: (f["datum"], f["id"]))
+        return [{"id": f["id"], "stelle": f["stelle"]} for f in offen]
 
     def _reihe_ansicht(self) -> dict[str, Any] | None:
         r = self._reihe

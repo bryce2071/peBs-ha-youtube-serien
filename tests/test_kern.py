@@ -356,6 +356,10 @@ def test_nacheinander(hass):
             {**erste["folgen"][0], "id": "zwei____001", "titel": "Z1", "original": "Z1", "datum": "2023-01-02T12:00:00Z"}]}
         k.daten["serien"].append(zweites)
         await k.async_dienst("folge_aendern", {"serie": erste["id"], "folge": vid(1), "gesehen": True})
+        assert [f["id"] for f in k.ansicht["offen_alle"]][:3] == [vid(2), "zwei____001", vid(3)]
+        zweites["in_allen"] = False
+        assert "zwei____001" not in [f["id"] for f in k.ansicht["offen_alle"]]
+        zweites["in_allen"] = True
 
         r = await k.async_dienst("nacheinander", {})
         assert r["folge"] == vid(2) and k.ansicht["reihe"]["naechste"] == {"titel": "Z1", "abo": "Zwei"}

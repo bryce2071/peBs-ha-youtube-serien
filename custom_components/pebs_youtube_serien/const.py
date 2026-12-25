@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_youtube_serien"
 NAME = "peBs YouTube-Serien"
-VERSION = "1.10.1"
+VERSION = "1.11.0"
 
 SPEICHER_SCHLUESSEL = f"{DOMAIN}.daten"
 SPEICHER_ZUGANG = f"{DOMAIN}.zugang"  # YouTube-Schlüssel – getrennt von den Daten, nie in der Ansicht
@@ -53,6 +53,7 @@ RUECKGAENGIG_MINUTEN = 10
 TEXTE_DATEI = f"{DOMAIN}_texte.db"  # Beschreibungen der Videos, nur für die Suche
 TEXTE_START_SEKUNDEN = 90  # Beschreibungen erst nachholen, wenn Home Assistant fertig gestartet ist
 TAKT_SEKUNDEN = 15  # so oft wird die Stelle am TV mitgeschrieben
+GERAET_HOECHSTENS = 50  # so viele Videos nimmt YouTube in einem Link „nacheinander“ an
 REIHE_ENDE_SEKUNDEN = 12  # so kurz vor Schluss gilt ein Abbruch am TV als Ende der Folge
 REIHE_GEDULD_SEKUNDEN = 90  # so lange darf der TV etwas anderes zeigen, bevor „Nacheinander“ endet
 START_WARTEN_SEKUNDEN = 25  # so lange darf der TV zum Einschalten brauchen

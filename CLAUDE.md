@@ -21,6 +21,7 @@
 - Folgenlisten können Tausende Einträge haben: Während der Wiedergabe geht nur `SIGNAL_STELLE` (laufende Stelle) an die Karte, die ganze Ansicht (`SIGNAL_NEU`) nur bei echten Änderungen.
 - `daten` liefert nur die Übersicht, `serie` ein Abo mit Folgen; `nr` zeigt der Karte, ob sie die Folgen neu holen muss. Fertige Ansichten liegen in `_voll`: Wer Folgen, Stand oder Filter eines Abos ändert, muss es dort herausnehmen.
 - „Nacheinander“ (`_reihe`, nur im Arbeitsspeicher): `_reihe_pruefen` stellt kurz vor Schluss einen Wecker auf das Ende der Folge. Der TV wird dabei nie eingeschaltet. `Sitzung.vorher` verhindert, dass ein gleich langes voriges Video für die neue Folge gehalten wird.
+- „Nacheinander“ auf diesem Gerät ist nur ein Link (`ytReihe`, `watch_videos?video_ids=`, höchstens 50, ohne Startstelle, keine Rückmeldung); für alle Abos liefert `offen_alle` die Folgen. Als `<a>` lassen, damit die YouTube-App aufgeht.
 - „Vorherige/Nächste“ (`_d_wechseln`): ohne Reihe der Nachbar in der Liste des Abos (`_nachbar`), in der Reihe über `verlauf`. Die Titel der Nachbarn stehen nur in `ansicht`, nicht in `SIGNAL_STELLE`.
 - Ausschalten und Lautstärke ruft die Karte direkt bei `media_player` auf (`tv.start`, `tv.ton`).
 - `in_allen` (Haken „Mitspielen“) gilt für die Reihe über alle Abos, die große Zahl in der Übersicht und `alle_gesehen` mit `alle`.
