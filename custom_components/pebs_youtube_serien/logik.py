@@ -161,11 +161,13 @@ def serie_ansicht(serie: dict[str, Any]) -> dict[str, Any]:
         naechste = offen[0] if offen else None
     elif naechste is None:
         naechste = next((f for f in drin[letzte[1] + 1:] if not f["gesehen"]), None) or (offen[0] if offen else None)
+    neueste = max(drin or folgen, key=lambda f: f["datum"], default=None)
     return {"id": serie["id"], "name": serie.get("name") or "", "link": serie.get("link") or "",
             "bild": serie.get("bild") or "", "art": serie.get("art") or "", "wartet": bool(serie.get("wartet")),
             "fehler": serie.get("fehler") or "", "aktualisiert": serie.get("aktualisiert") or "",
             "reihenfolge": serie.get("reihenfolge") or "datum", "start_ab": start, "shorts": bool(serie.get("shorts")),
             "ohne_worte": serie.get("ohne_worte") or [], "zuletzt": serie.get("zuletzt") or "", "folgen": folgen,
+            "hinzugefuegt": serie.get("hinzugefuegt") or "", "neueste": neueste, "naechste_folge": naechste,
             "naechste": naechste["id"] if naechste else "", "anzahl": len(drin), "gesehen": len(drin) - len(offen),
             "rest_sekunden": sum(max(0, f["dauer"] - f["stelle"]) for f in offen)}
 

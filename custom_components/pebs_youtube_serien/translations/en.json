@@ -158,7 +158,7 @@
       "fields": {
         "serie": {
           "name": "Series",
-          "description": "ID or name. Empty: the series watched last."
+          "description": "ID or name. Empty: all subscriptions."
         }
       }
     },
@@ -173,6 +173,24 @@
         "tv_status": {
           "name": "TV for the position",
           "description": "From the Google Cast integration."
+        }
+      }
+    },
+    "alle_gesehen": {
+      "name": "Mark all as watched",
+      "description": "Marks all open episodes of one or all subscriptions as watched.",
+      "fields": {
+        "serie": {
+          "name": "Subscription",
+          "description": "ID or name of the subscription."
+        },
+        "alle": {
+          "name": "All subscriptions",
+          "description": "Without a subscription: mark all of them."
+        },
+        "rueckgaengig": {
+          "name": "Undo",
+          "description": "Reverts the last time (for up to 10 minutes)."
         }
       }
     }

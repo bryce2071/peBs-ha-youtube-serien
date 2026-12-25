@@ -28,8 +28,12 @@ def tv(hass, state, n=None, stelle=None, app="YouTube", titel=None):
     hass.states.setzen(STATUS, state, **a)
 
 
+def abo(k):
+    return k.serie_voll(k.daten["serien"][0]["id"])
+
+
 def folge(k, n):
-    return next(f for f in k.ansicht["serien"][0]["folgen"] if f["id"] == vid(n))
+    return next(f for f in abo(k)["folgen"] if f["id"] == vid(n))
 
 
 def test_kanal_laden_und_schauen(hass, tmp_path):
@@ -37,7 +41,7 @@ def test_kanal_laden_und_schauen(hass, tmp_path):
         k = await bauen(hass)
         r = await k.async_dienst("serie_hinzufuegen", {"link": "@test1", "start_ab": vid(3), "ohne_worte": "Umbau"})
         assert r["folgen"] == 60 and r["name"] == "Testkanal" and not r["fehler"]
-        s = k.ansicht["serien"][0]
+        s = abo(k)
         assert [f["id"] for f in s["folgen"]] == [vid(n) for n in range(1, 61)]
         assert {f["id"]: f["weg"] for f in s["folgen"] if f["weg"]} == {
             vid(1): "vor dem Serienstart", vid(2): "vor dem Serienstart", vid(5): "Short", vid(7): "Titelwort"}
@@ -117,7 +121,7 @@ def test_vormerken_ohne_schluessel(hass):
         hass.netz.schluessel_ok = True
         assert await k.async_schluessel_setzen("abc") == ""
         await asyncio.gather(*k.entry.aufgaben)
-        s = k.ansicht["serien"][0]
+        s = abo(k)
         assert s["naechste"] == vid(8) and s["name"] == "Test" and not s["wartet"]
 
     lauf(ablauf())
@@ -146,7 +150,7 @@ def test_sortieren(hass):
         vorher = len(hass.netz.abrufe)
         await k.async_dienst("serie_aendern", {"reihenfolge": "datum_neu"})
         assert len(hass.netz.abrufe) == vorher  # ohne neuen Abruf
-        s = k.ansicht["serien"][0]
+        s = abo(k)
         assert s["folgen"][0]["id"] == s["naechste"] == vid(60)
         assert s["folgen"][0]["nr"] == s["anzahl"] == 57 and folge(k, 3)["nr"] == 1
         assert folge(k, 2)["weg"] == "vor dem Serienstart" and not folge(k, 60)["weg"]
@@ -156,7 +160,97 @@ def test_sortieren(hass):
         assert folge(k, 9)["gesehen"] and not folge(k, 11)["gesehen"]
         # Kanal mit alter Einstellung aus 1.0
         await k.async_dienst("serie_aendern", {"reihenfolge": "playlist_rueckwaerts"})
-        s = k.ansicht["serien"][0]
+        s = abo(k)
         assert s["reihenfolge"] == "datum" and s["folgen"][0]["id"] == vid(1)
+
+    lauf(ablauf())
+
+
+def test_nur_neue_videos_holen(hass):
+    async def ablauf():
+        k = await bauen(hass)
+        await k.async_dienst("serie_hinzufuegen", {"link": "@test1"})
+        abrufe = hass.netz.abrufe
+        abrufe.clear()
+        UHR.vor(60)
+        await k.async_dienst("aktualisieren", {})
+        assert [a[0] for a in abrufe] == ["playlistItems"]  # nichts Neues: ein einziger Abruf
+        # Zwei neue Videos: vorhandene werden nicht noch einmal geholt
+        serie = k.daten["serien"][0]
+        serie["folgen"] = [f for f in serie["folgen"] if f["id"] not in (vid(59), vid(60))]
+        abrufe.clear()
+        UHR.vor(60)
+        await k.async_dienst("aktualisieren", {"serie": serie["id"]})
+        assert [p["id"] for t, p in abrufe if t == "videos"] == [f"{vid(60)},{vid(59)}"]
+        s = abo(k)
+        assert len(s["folgen"]) == 60 and s["neueste"]["id"] == vid(60) and not s["holt"] and not k.ansicht["holt"]
+        assert "folgen" not in k.ansicht["serien"][0]
+        # Nach zwei Wochen wieder die ganze Liste
+        abrufe.clear()
+        UHR.vor(14 * 86400)
+        await k.async_dienst("aktualisieren", {})
+        assert len([1 for t, _ in abrufe if t == "videos"]) == 2
+
+    lauf(ablauf())
+
+
+def test_einzelnes_abo_wartet_nicht_auf_alle(hass):
+    async def ablauf():
+        k = await bauen(hass)
+        await k.async_dienst("serie_hinzufuegen", {"link": "@test1"})
+        erste = k.daten["serien"][0]
+        k.daten["serien"] += [{**erste, "id": f"kopie{i}"} for i in range(9)]
+        tor, echt, reihe = asyncio.Event(), k._folgen_holen, []
+
+        async def langsam(youtube, serie):
+            reihe.append(serie["id"])
+            if serie["id"] != "kopie8":
+                await tor.wait()
+            return await echt(youtube, serie)
+
+        k._folgen_holen = langsam
+        UHR.vor(60)
+        alle = asyncio.ensure_future(k.async_dienst("aktualisieren", {}))
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert len(reihe) == kern_modul.GLEICHZEITIG and k.ansicht["holt"]
+        UHR.vor(5)
+        assert await asyncio.wait_for(k.async_dienst("aktualisieren", {"serie": "kopie8"}), 1) == {"fehler": []}
+        tor.set()
+        assert await alle == {"fehler": []}
+        assert reihe.count("kopie8") == 1 and len(reihe) == 10 and not k.ansicht["holt"]
+
+    lauf(ablauf())
+
+
+def test_alle_gesehen_und_zurueck(hass):
+    async def ablauf():
+        k = await bauen(hass)
+        await k.async_dienst("serie_hinzufuegen", {"link": "@test1", "start_ab": vid(3)})
+        await k.async_dienst("folge_aendern", {"folge": vid(3), "gesehen": True})
+        await k.async_dienst("folge_aendern", {"folge": vid(6), "stelle": "10:30"})
+        vorher, zuletzt = abo(k), k.daten["serien"][0]["zuletzt"]
+        with pytest.raises(HomeAssistantError, match="alle"):
+            await k.async_dienst("alle_gesehen", {})
+        r = await k.async_dienst("alle_gesehen", {"alle": True})
+        s = abo(k)
+        assert r["anzahl"] == vorher["anzahl"] - 1 and s["gesehen"] == s["anzahl"] and not s["naechste"]
+        assert not folge(k, 2)["gesehen"] and not folge(k, 5)["gesehen"]  # Ausgelassenes bleibt
+        assert k.daten["serien"][0]["zuletzt"] == zuletzt
+        assert k.ansicht["rueckgaengig"]["anzahl"] == r["anzahl"]
+        UHR.vor(5)
+        await k.async_dienst("folge_aendern", {"folge": vid(8), "gesehen": True})  # danach von Hand: bleibt
+        assert (await k.async_dienst("alle_gesehen", {"rueckgaengig": True}))["anzahl"] == r["anzahl"] - 1
+        assert folge(k, 3)["gesehen"] and folge(k, 8)["gesehen"] and folge(k, 6)["stelle"] == 630
+        assert not folge(k, 9)["gesehen"] and k.ansicht["rueckgaengig"] is None
+        await k.async_dienst("alle_gesehen", {"serie": k.daten["serien"][0]["id"]})
+        UHR.vor(700)
+        with pytest.raises(HomeAssistantError, match="nichts mehr"):
+            await k.async_dienst("alle_gesehen", {"rueckgaengig": True})
+        # Ein neues Video ist danach das einzige offene
+        serie = k.daten["serien"][0]
+        serie["stand"].pop(vid(60))
+        k._voll.clear()
+        assert abo(k)["naechste"] == vid(60) and abo(k)["anzahl"] - abo(k)["gesehen"] == 1
 
     lauf(ablauf())

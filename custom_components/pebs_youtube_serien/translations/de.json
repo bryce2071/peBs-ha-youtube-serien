@@ -158,7 +158,7 @@
       "fields": {
         "serie": {
           "name": "Serie",
-          "description": "Kennung oder Name. Leer: die zuletzt geschaute Serie."
+          "description": "Kennung oder Name. Leer: alle Abos."
         }
       }
     },
@@ -173,6 +173,24 @@
         "tv_status": {
           "name": "Fernseher für die Stelle",
           "description": "Aus der Integration Google Cast."
+        }
+      }
+    },
+    "alle_gesehen": {
+      "name": "Alle als gesehen markieren",
+      "description": "Hakt alle offenen Folgen eines Abos oder aller Abos ab.",
+      "fields": {
+        "serie": {
+          "name": "Abo",
+          "description": "Kennung oder Name des Abos."
+        },
+        "alle": {
+          "name": "Alle Abos",
+          "description": "Ohne Angabe eines Abos: alle Abos abhaken."
+        },
+        "rueckgaengig": {
+          "name": "Rückgängig",
+          "description": "Nimmt das letzte Mal zurück (bis zu 10 Minuten lang)."
         }
       }
     }

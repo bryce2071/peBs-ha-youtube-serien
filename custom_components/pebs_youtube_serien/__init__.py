@@ -38,6 +38,7 @@ from .const import (
     WS_ABO,
     WS_DATEN,
     WS_SCHLUESSEL,
+    WS_SERIE,
 )
 from .kern import SerienKern
 
@@ -72,7 +73,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     for name in DIENSTE:
         hass.services.async_register(DOMAIN, name, _ausfuehren, schema=_DIENST_SCHEMA,
                                      supports_response=SupportsResponse.OPTIONAL)
-    for befehl in (ws_daten, ws_abonnieren, ws_schluessel):
+    for befehl in (ws_daten, ws_serie, ws_abonnieren, ws_schluessel):
         websocket_api.async_register_command(hass, befehl)
     return True
 
@@ -90,6 +91,17 @@ def _kern_oder_fehler(hass: HomeAssistant, connection: websocket_api.ActiveConne
 def ws_daten(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     if kern := _kern_oder_fehler(hass, connection, msg):
         connection.send_result(msg["id"], kern.ansicht)
+
+
+@websocket_api.websocket_command({vol.Required("type"): WS_SERIE, vol.Required("serie"): str})
+@callback
+def ws_serie(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    if not (kern := _kern_oder_fehler(hass, connection, msg)):
+        return
+    try:
+        connection.send_result(msg["id"], kern.serie_voll(msg["serie"]))
+    except ServiceValidationError as err:
+        connection.send_error(msg["id"], "unbekannt", str(err))
 
 
 @websocket_api.websocket_command({vol.Required("type"): WS_ABO})

@@ -92,7 +92,8 @@ class YouTube:
         return {"art": "kanal", "kanal_id": kanal["id"], "name": kanal["snippet"].get("title") or "",
                 "playlist": kanal["contentDetails"]["relatedPlaylists"]["uploads"], "bild": _bild(kanal["snippet"])}
 
-    async def _liste(self, playlist: str) -> list[str]:
+    async def _liste(self, playlist: str, bekannt: set[str] | None = None) -> list[str]:
+        """Video-Kennungen der Liste. Mit ``bekannt`` nur bis zur ersten Seite, auf der ein bekanntes Video steht."""
         ids: list[str] = []
         seite = ""
         for _ in range(MAX_SEITEN):
@@ -100,16 +101,28 @@ class YouTube:
             daten = await self._holen("playlistItems", part="contentDetails", playlistId=playlist, maxResults=50, **mehr)
             ids += [str((e.get("contentDetails") or {}).get("videoId") or "") for e in daten.get("items") or []]
             seite = str(daten.get("nextPageToken") or "")
-            if not seite:
+            if not seite or (bekannt and not bekannt.isdisjoint(ids)):
                 break
         return list(dict.fromkeys(i for i in ids if i))
 
+    async def neue_folgen(self, quelle: dict[str, Any], alte: list[dict[str, Any]], reihenfolge: str
+                          ) -> list[dict[str, Any]]:
+        """Nur neue Videos eines Kanals dazuholen (seine Liste beginnt mit dem neuesten) – meist ein einziger Abruf."""
+        bekannt = {f["id"] for f in alte}
+        neu = [i for i in await self._liste(quelle["playlist"], bekannt) if i not in bekannt]
+        if not neu:
+            return alte
+        return logik.sortieren([*alte, *await self._einzelheiten(quelle, neu, bekannt)], reihenfolge)
+
     async def folgen(self, quelle: dict[str, Any], reihenfolge: str) -> list[dict[str, Any]]:
-        ids = await self._liste(quelle["playlist"])
+        return logik.sortieren(await self._einzelheiten(quelle, await self._liste(quelle["playlist"])), reihenfolge)
+
+    async def _einzelheiten(self, quelle: dict[str, Any], ids: list[str], bekannt: set[str] | None = None
+                            ) -> list[dict[str, Any]]:
         shorts: set[str] = set()
         if quelle["art"] == "kanal":
             try:  # Shorts-Liste des Kanals; gibt es sie nicht, zählt nur die Länge
-                shorts = set(await self._liste("UUSH" + quelle["kanal_id"][2:]))
+                shorts = set(await self._liste("UUSH" + quelle["kanal_id"][2:], bekannt))
             except QuellenFehler as err:
                 if err.grund == "quotaExceeded":
                     raise
@@ -121,7 +134,7 @@ class YouTube:
         plaetze = {v: n for n, v in enumerate(ids)}
         for f in folgen:
             f["platz"] = plaetze.get(f["id"], len(ids))
-        return logik.sortieren(folgen, reihenfolge)
+        return folgen
 
 
 def _bild(kopf: dict[str, Any]) -> str:

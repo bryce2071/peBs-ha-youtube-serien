@@ -108,3 +108,14 @@ einstellungen:
           filter:
             integration: cast
             domain: media_player
+alle_gesehen:
+  fields:
+    serie:
+      selector:
+        text: {}
+    alle:
+      selector:
+        boolean: {}
+    rueckgaengig:
+      selector:
+        boolean: {}

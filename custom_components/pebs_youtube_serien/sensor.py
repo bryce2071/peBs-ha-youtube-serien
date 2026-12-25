@@ -48,7 +48,7 @@ class NaechsteFolge(SensorEntity):
     def _lesen(self) -> None:
         serien = self._kern.ansicht["serien"]
         serie = max(serien, key=lambda s: s["zuletzt"], default=None)
-        folge = next((f for f in serie["folgen"] if f["id"] == serie["naechste"]), None) if serie else None
+        folge = serie["naechste_folge"] if serie else None
         self._attr_native_value = folge["titel"][:255] if folge else None
         self._attr_extra_state_attributes = {
             "serie": serie["name"], "nummer": folge["nr"], "minuten": round(folge["dauer"] / 60),
