@@ -126,7 +126,7 @@
         },
         "in_allen": {
           "name": "Include in all subscriptions",
-          "description": "Included when the open episodes of all subscriptions play in a row."
+          "description": "Included when the open episodes of all subscriptions play in a row, and counted in the number of new videos in the overview."
         }
       }
     },

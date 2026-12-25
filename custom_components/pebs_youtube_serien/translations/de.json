@@ -126,7 +126,7 @@
         },
         "in_allen": {
           "name": "Bei allen Abos mitspielen",
-          "description": "Gehört dazu, wenn die offenen Folgen aller Abos nacheinander laufen."
+          "description": "Gehört dazu, wenn die offenen Folgen aller Abos nacheinander laufen, und zählt in der Übersicht bei den neuen Videos mit."
         }
       }
     },
