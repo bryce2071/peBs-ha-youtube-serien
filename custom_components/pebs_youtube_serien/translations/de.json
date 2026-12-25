@@ -31,6 +31,20 @@
         "playlist": "Wie in der Playlist",
         "playlist_rueckwaerts": "Playlist rückwärts"
       }
+    },
+    "filter": {
+      "options": {
+        "offen": "Offen",
+        "alle": "Alle",
+        "gesehen": "Gesehen"
+      }
+    },
+    "aktion": {
+      "options": {
+        "start": "Starten",
+        "weiter": "Nächste Folge",
+        "stopp": "Beenden"
+      }
     }
   },
   "services": {
@@ -109,6 +123,10 @@
         "ohne_worte": {
           "name": "Ohne Titelwörter",
           "description": "Folgen mit diesen Wörtern im Titel überspringen, mit Komma getrennt."
+        },
+        "in_allen": {
+          "name": "Bei allen Abos mitspielen",
+          "description": "Gehört dazu, wenn die offenen Folgen aller Abos nacheinander laufen."
         }
       }
     },
@@ -164,7 +182,7 @@
     },
     "einstellungen": {
       "name": "Einstellungen",
-      "description": "Legt den Fernseher fest.",
+      "description": "Legt Fernseher, Aktualisierung und Standardansicht fest.",
       "fields": {
         "tv_start": {
           "name": "Fernseher zum Starten",
@@ -173,6 +191,14 @@
         "tv_status": {
           "name": "Fernseher für die Stelle",
           "description": "Aus der Integration Google Cast."
+        },
+        "minuten": {
+          "name": "Aktualisieren alle … Minuten",
+          "description": "0: nie von selbst."
+        },
+        "filter": {
+          "name": "Standardansicht",
+          "description": "Welche Folgen ein Abo beim Öffnen zeigt."
         }
       }
     },
@@ -259,6 +285,20 @@
         "entfernen": {
           "name": "Entfernen",
           "description": "Aus der Liste nehmen statt hinzufügen."
+        }
+      }
+    },
+    "nacheinander": {
+      "name": "Nacheinander abspielen",
+      "description": "Spielt alle offenen Folgen am Fernseher ab, die älteste zuerst.",
+      "fields": {
+        "serie": {
+          "name": "Serie",
+          "description": "Kennung oder Name. Leer: alle Abos."
+        },
+        "aktion": {
+          "name": "Aktion",
+          "description": "Starten, zur nächsten Folge springen oder nach der laufenden Folge aufhören."
         }
       }
     }

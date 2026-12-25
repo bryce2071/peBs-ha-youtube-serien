@@ -167,7 +167,8 @@ def serie_ansicht(serie: dict[str, Any]) -> dict[str, Any]:
             "kanal_id": (serie.get("quelle") or {}).get("kanal_id") or "", "wartet": bool(serie.get("wartet")),
             "fehler": serie.get("fehler") or "", "aktualisiert": serie.get("aktualisiert") or "",
             "reihenfolge": serie.get("reihenfolge") or "datum", "start_ab": start, "shorts": bool(serie.get("shorts")),
-            "ohne_worte": serie.get("ohne_worte") or [], "zuletzt": serie.get("zuletzt") or "", "folgen": folgen,
+            "ohne_worte": serie.get("ohne_worte") or [], "in_allen": serie.get("in_allen", True),
+            "zuletzt": serie.get("zuletzt") or "", "folgen": folgen,
             "hinzugefuegt": serie.get("hinzugefuegt") or "", "neueste": neueste, "naechste_folge": naechste,
             "naechste": naechste["id"] if naechste else "", "anzahl": len(drin), "gesehen": len(drin) - len(offen),
             "rest_sekunden": sum(max(0, f["dauer"] - f["stelle"]) for f in offen)}
@@ -223,6 +224,7 @@ class Sitzung:
     ziel: float = 0.0
     selbst: bool = False  # aus Home Assistant gestartet
     beginn: float = 0.0
+    vorher: str = ""  # Titel, der beim Start noch am TV stand – ein anderes Video, auch wenn es gleich lang ist
     titel: str = ""  # so nennt der TV diese Folge (kann übersetzt sein)
     stelle: float = 0.0
     gesehen_sek: float = 0.0
@@ -251,6 +253,7 @@ class Sitzung:
         self.letzter, self.lief = jetzt, tv.laeuft
         neu = min(max(0.0, neu), self.dauer)
         if self.fertig:
+            self.stelle = neu  # weiter verfolgen: „Nacheinander“ braucht das genaue Ende
             return False
         if self.ziel and neu < self.ziel - 15 and self.gesehen_sek < self.SCHUTZ:
             self.stelle = neu

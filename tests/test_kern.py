@@ -1,7 +1,7 @@
 import asyncio
 import json
 
-from conftest import START, STATUS, UHR, ConfigEntry, HomeAssistantError, Store, vid
+from conftest import START, STATUS, UHR, WECKER, ConfigEntry, HomeAssistantError, Store, vid
 import pytest
 
 from custom_components.pebs_youtube_serien import kern as kern_modul
@@ -334,5 +334,127 @@ def test_suche_in_beschreibungen(hass, monkeypatch):
         assert len(hass.netz.abrufe) == 2
         await k.async_dienst("serie_entfernen", {"serie": sid})
         assert len(k._texte.fehlende([vid(1), vid(2)])) == 2
+
+    lauf(ablauf())
+
+
+def test_nacheinander(hass):
+    async def ablauf():
+        async def spielt(n, stelle, zustand="playing"):
+            tv(hass, zustand, n, stelle)
+            await k._takt()
+
+        async def klingeln():
+            WECKER.klingeln()
+            await asyncio.gather(*k.entry.aufgaben)
+
+        k = await bauen(hass)
+        await k.async_dienst("serie_hinzufuegen", {"link": "@test1"})
+        erste = k.daten["serien"][0]
+        # Zweites Abo mit einem Video zwischen Folge 2 und 3
+        zweites = {**erste, "id": "zwei", "name": "Zwei", "stand": {}, "folgen": [
+            {**erste["folgen"][0], "id": "zwei____001", "titel": "Z1", "original": "Z1", "datum": "2023-01-02T12:00:00Z"}]}
+        k.daten["serien"].append(zweites)
+        await k.async_dienst("folge_aendern", {"serie": erste["id"], "folge": vid(1), "gesehen": True})
+
+        r = await k.async_dienst("nacheinander", {})
+        assert r["folge"] == vid(2) and k.ansicht["reihe"]["naechste"] == {"titel": "Z1", "abo": "Zwei"}
+        await spielt(2, 5)
+        assert WECKER.offen is None
+        await spielt(2, 1180)
+        assert folge(k, 2)["gesehen"] and 22 < WECKER.offen[0] < 23  # Abspann läuft zu Ende
+        await spielt(2, 1185, "paused")
+        assert WECKER.offen is None
+        await spielt(2, 1190)
+        await klingeln()
+        assert hass.aufrufe[-1][1]["media_content_id"].endswith("zwei____001")
+
+        # Folge 2 steht noch da, dann läuft die neue; zu Ende, der TV startet von selbst etwas Fremdes
+        await spielt(2, 1201)
+        assert WECKER.offen is None and k._reihe
+        hass.states.setzen(STATUS, "playing", app_name="YouTube", media_title="Z1", media_duration=1201.2,
+                           media_position=1195, media_position_updated_at=UHR.jetzt)
+        await k._takt()
+        UHR.vor(7)
+        tv(hass, "playing", 40, 1, titel="Fremd")
+        await k._takt()
+        await klingeln()
+        assert hass.aufrufe[-1][1]["media_content_id"].endswith(vid(3)) and zweites["stand"]["zwei____001"]["gesehen"]
+
+        # Von Hand weiter: Folge 3 bleibt offen
+        await spielt(3, 100)
+        assert (await k.async_dienst("nacheinander", {"aktion": "weiter"}))["folge"] == vid(4)
+        assert not folge(k, 3)["gesehen"]
+
+        # Kurz vor Schluss ausgeschaltet: nicht wieder einschalten
+        await spielt(4, 1198)
+        aufrufe = len(hass.aufrufe)
+        hass.states.setzen(STATUS, "off")
+        await k._takt()
+        hass.states.setzen(START, "off")
+        await klingeln()
+        assert k.ansicht["reihe"] is None and len(hass.aufrufe) == aufrufe
+        hass.states.setzen(START, "on")
+
+        # Nur ein Abo; mittendrin etwas anderes geschaut: endet von selbst
+        await k.async_dienst("serie_aendern", {"serie": "zwei", "in_allen": False})
+        await k.async_dienst("nacheinander", {"serie": erste["id"]})
+        await spielt(3, 200)
+        for _ in range(8):
+            tv(hass, "playing", 50, 1, titel="Fremd")
+            await k._takt()
+            UHR.vor(15)
+        assert k._reihe is None and folge(k, 3)["stelle"] == 200
+        await k.async_dienst("nacheinander", {})
+        await k.async_dienst("abspielen", {"serie": erste["id"], "folge": vid(9)})
+        assert k._reihe is None
+        await k.async_dienst("alle_gesehen", {"alle": True})
+        with pytest.raises(HomeAssistantError, match="keine offene"):
+            await k.async_dienst("nacheinander", {})
+        assert k._reihe is None
+
+    lauf(ablauf())
+
+
+def test_regelmaessig_aktualisieren(hass):
+    async def ablauf():
+        k = await bauen(hass)
+        await k.async_dienst("serie_hinzufuegen", {"link": "@test1"})
+        await k.async_dienst("aktualisieren", {})
+        am = k.ansicht["auto"]["am"]
+        abrufe = hass.netz.abrufe
+        for falsch in ("3", "abc", -5, 99999):
+            with pytest.raises(HomeAssistantError, match="5 bis"):
+                await k.async_dienst("einstellungen", {"minuten": falsch})
+        await k.async_dienst("einstellungen", {"minuten": "20", "filter": "alle"})
+        nr = abo(k)["nr"]
+        abrufe.clear()
+        UHR.vor(19 * 60)
+        await k._regelmaessig()
+        assert not abrufe
+        UHR.vor(61)
+        await k._regelmaessig()
+        assert len(abrufe) == 1 and k.ansicht["auto"]["am"] > am and abo(k)["nr"] == nr  # Karte muss nichts neu holen
+        # Fehler: der Zeitpunkt bleibt stehen, nicht jede Minute neu versuchen
+        am = k.ansicht["auto"]["am"]
+        hass.netz.schluessel_ok = False
+        UHR.vor(1201)
+        abrufe.clear()
+        await k._regelmaessig()
+        UHR.vor(60)
+        await k._regelmaessig()
+        assert len(abrufe) == 1 and k.ansicht["auto"]["am"] == am and "ungültig" in k.ansicht["serien"][0]["fehler"]
+        hass.netz.schluessel_ok = True
+        await k.async_dienst("einstellungen", {"minuten": 0})
+        abrufe.clear()
+        UHR.vor(90000)
+        await k._regelmaessig()
+        assert not abrufe
+        # Viele Abos: Abstand reicht für das Tageskontingent
+        k.daten["serien"] += [{**k.daten["serien"][0], "id": f"k{i}"} for i in range(99)]
+        assert k.ansicht["auto"]["mindestens"] == 18
+        await k.async_stop()
+        k = await bauen(hass, False)
+        assert k.ansicht["filter"] == "alle" and k.ansicht["auto"]["minuten"] == 0
 
     lauf(ablauf())

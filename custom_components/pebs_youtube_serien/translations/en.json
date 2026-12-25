@@ -31,6 +31,20 @@
         "playlist": "As in the playlist",
         "playlist_rueckwaerts": "Playlist reversed"
       }
+    },
+    "filter": {
+      "options": {
+        "offen": "Open",
+        "alle": "All",
+        "gesehen": "Watched"
+      }
+    },
+    "aktion": {
+      "options": {
+        "start": "Start",
+        "weiter": "Next episode",
+        "stopp": "Stop"
+      }
     }
   },
   "services": {
@@ -109,6 +123,10 @@
         "ohne_worte": {
           "name": "Without title words",
           "description": "Skip episodes with these words in the title, separated by commas."
+        },
+        "in_allen": {
+          "name": "Include in all subscriptions",
+          "description": "Included when the open episodes of all subscriptions play in a row."
         }
       }
     },
@@ -164,7 +182,7 @@
     },
     "einstellungen": {
       "name": "Settings",
-      "description": "Sets the TV.",
+      "description": "Sets the TV, refresh interval and default view.",
       "fields": {
         "tv_start": {
           "name": "TV for starting",
@@ -173,6 +191,14 @@
         "tv_status": {
           "name": "TV for the position",
           "description": "From the Google Cast integration."
+        },
+        "minuten": {
+          "name": "Refresh every … minutes",
+          "description": "0: never automatically."
+        },
+        "filter": {
+          "name": "Default view",
+          "description": "Which episodes a subscription shows when opened."
         }
       }
     },
@@ -259,6 +285,20 @@
         "entfernen": {
           "name": "Remove",
           "description": "Remove from the list instead of adding."
+        }
+      }
+    },
+    "nacheinander": {
+      "name": "Play in a row",
+      "description": "Plays all open episodes on the TV, oldest first.",
+      "fields": {
+        "serie": {
+          "name": "Series",
+          "description": "ID or name. Empty: all subscriptions."
+        },
+        "aktion": {
+          "name": "Action",
+          "description": "Start, skip to the next episode or stop after the current one."
         }
       }
     }

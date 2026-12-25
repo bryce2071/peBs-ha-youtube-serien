@@ -5,8 +5,12 @@ YouTube-Kanäle und Playlists in Home Assistant der Reihe nach als Serie schauen
 ## Was die Karte kann
 
 - **Übersicht:** alle Abos in einer Liste mit dem Bild des neuesten Videos und der Zahl nicht gesehener Folgen, mit Suche und Sortierung (A–Z, neuestes Video, zuletzt hinzugefügt)
+- **Neue Videos:** Anzahl und Gesamtdauer aller nicht gesehenen Videos oben in der Übersicht
+- **Nacheinander abspielen:** alle offenen Folgen eines Abos oder aller Abos, die älteste zuerst; die nächste startet von selbst
+- **Dauer und Restdauer** bei jeder Folge
+- **Standardansicht:** wählbar, ob ein Abo mit „Offen“, „Alle“ oder „Gesehen“ aufgeht
 - **Blättern:** im Abo direkt zum vorherigen oder nächsten der Liste; zurück geht es an die Stelle, an der man die Liste verlassen hat
-- **Aktualisieren:** alle Abos oder nur eines; bei Kanälen werden nur neue Videos geholt
+- **Aktualisieren:** alle Abos oder nur eines; bei Kanälen werden nur neue Videos geholt; von selbst im einstellbaren Abstand in Minuten, mit Anzeige des letzten Zeitpunkts
 - **Alle als gesehen markieren:** je Abo oder für alle (im Abo auch umgekehrt), 10 Minuten lang rückgängig zu machen
 - **Alle Folgen:** Offenes und Gesehenes zusammen in der eingestellten Reihenfolge, Nichtgesehenes farbig und mit „Neu“ markiert
 - **Suchen:** im Abo nach Wörtern in Titel und Beschreibung, mit Fundstelle
@@ -34,7 +38,7 @@ YouTube-Kanäle und Playlists in Home Assistant der Reihe nach als Serie schauen
 
 - `button.pebs_youtube_serien_weiterschauen` startet die nächste Folge der zuletzt geschauten Serie.
 - `sensor.pebs_youtube_serien_naechste_folge` zeigt ihren Titel.
-- Aktionen: `abspielen`, `serie_hinzufuegen`, `serie_aendern`, `serie_entfernen`, `folge_aendern`, `liste_anlegen`, `liste_aendern`, `liste_entfernen`, `liste_videos`, `aktualisieren`, `alle_gesehen`, `einstellungen`.
+- Aktionen: `abspielen`, `nacheinander`, `serie_hinzufuegen`, `serie_aendern`, `serie_entfernen`, `folge_aendern`, `liste_anlegen`, `liste_aendern`, `liste_entfernen`, `liste_videos`, `aktualisieren`, `alle_gesehen`, `einstellungen`.
 
 ## Grenzen
 

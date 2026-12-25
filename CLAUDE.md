@@ -20,6 +20,8 @@
 - `Sitzung.ziel` schützt die gespeicherte Stelle, solange der TV nach dem Start noch weiter vorn ist.
 - Folgenlisten können Tausende Einträge haben: Während der Wiedergabe geht nur `SIGNAL_STELLE` (laufende Stelle) an die Karte, die ganze Ansicht (`SIGNAL_NEU`) nur bei echten Änderungen.
 - `daten` liefert nur die Übersicht, `serie` ein Abo mit Folgen; `nr` zeigt der Karte, ob sie die Folgen neu holen muss. Fertige Ansichten liegen in `_voll`: Wer Folgen, Stand oder Filter eines Abos ändert, muss es dort herausnehmen.
+- „Nacheinander“ (`_reihe`, nur im Arbeitsspeicher): `_reihe_pruefen` stellt kurz vor Schluss einen Wecker auf das Ende der Folge. Der TV wird dabei nie eingeschaltet. `Sitzung.vorher` verhindert, dass ein gleich langes voriges Video für die neue Folge gehalten wird.
+- Automatisch aktualisiert wird im Abstand `daten["minuten"]`, mindestens `_mindestens()` (Tageskontingent). Ohne neue Videos bleiben `_voll` und die gespeicherte Datei unberührt.
 - Eigene Listen (`daten["listen"]`) merken sich je Video Abo, Titel, Datum und Länge; der Stand kommt immer aus dem Abo (`_videos`).
 - Kanäle holen beim Aktualisieren nur neue Videos (`neue_folgen`), die ganze Liste etwa alle 1–2 Wochen (`ganz_am`) – schont das Tageskontingent.
 - Karte: gemeinsame peBs-Bausteine (Position, Speichern, Aktualisieren, ✕, Markieren) unverändert aus den anderen Karten übernehmen. Neue Funktionen in `_erklaerungen` zugeklappt beschreiben.

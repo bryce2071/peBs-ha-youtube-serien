@@ -24,6 +24,28 @@ class Uhr:
 UHR = Uhr()
 
 
+class Wecker:
+    """Merkt sich den letzten Aufruf von async_call_later; ``klingeln`` löst ihn aus."""
+
+    offen = None
+
+    def stellen(self, hass, sek, funktion):
+        self.offen = (sek, funktion)
+
+        def aus():
+            self.offen = None
+
+        return aus
+
+    def klingeln(self):
+        _, funktion = self.offen
+        self.offen = None
+        funktion(None)
+
+
+WECKER = Wecker()
+
+
 def modul(name, **inhalt):
     teile = name.split(".")
     for i in range(1, len(teile) + 1):
@@ -100,7 +122,7 @@ modul("homeassistant.helpers.storage", Store=Store)
 modul("homeassistant.helpers.aiohttp_client", async_get_clientsession=lambda hass: hass.netz)
 modul("homeassistant.helpers.entity_registry", async_get=lambda hass: hass.registry, RegistryEntry=object)
 modul("homeassistant.helpers.event", async_track_time_interval=lambda *a: lambda: None,
-      async_track_state_change_event=lambda *a: lambda: None)
+      async_track_state_change_event=lambda *a: lambda: None, async_call_later=lambda *a: WECKER.stellen(*a))
 modul("homeassistant.util.dt", utcnow=lambda: Uhr.jetzt, parse_datetime=datetime.fromisoformat)
 
 START, STATUS = "media_player.tv_fernbedienung", "media_player.tv_cast"

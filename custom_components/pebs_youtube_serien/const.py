@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_youtube_serien"
 NAME = "peBs YouTube-Serien"
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 
 SPEICHER_SCHLUESSEL = f"{DOMAIN}.daten"
 SPEICHER_ZUGANG = f"{DOMAIN}.zugang"  # YouTube-Schlüssel – getrennt von den Daten, nie in der Ansicht
@@ -32,19 +32,25 @@ DIENST_LISTE_AENDERN = "liste_aendern"
 DIENST_LISTE_ANLEGEN = "liste_anlegen"
 DIENST_LISTE_ENTFERNEN = "liste_entfernen"
 DIENST_LISTE_VIDEOS = "liste_videos"
+DIENST_NACHEINANDER = "nacheinander"
 DIENST_SERIE_AENDERN = "serie_aendern"
 DIENST_SERIE_ENTFERNEN = "serie_entfernen"
 DIENST_SERIE_HINZUFUEGEN = "serie_hinzufuegen"
 DIENSTE = (DIENST_ABSPIELEN, DIENST_AKTUALISIEREN, DIENST_ALLE_GESEHEN, DIENST_EINSTELLUNGEN,
            DIENST_FOLGE_AENDERN, DIENST_LISTE_AENDERN, DIENST_LISTE_ANLEGEN, DIENST_LISTE_ENTFERNEN,
-           DIENST_LISTE_VIDEOS, DIENST_SERIE_AENDERN, DIENST_SERIE_ENTFERNEN, DIENST_SERIE_HINZUFUEGEN)
+           DIENST_LISTE_VIDEOS, DIENST_NACHEINANDER, DIENST_SERIE_AENDERN, DIENST_SERIE_ENTFERNEN, DIENST_SERIE_HINZUFUEGEN)
 
 API_URL = "https://www.googleapis.com/youtube/v3"
-AKTUALISIEREN_STUNDEN = 12
+AKTUALISIEREN_MINUTEN = 720  # Vorgabe; einstellbar in der Karte
+WIEDERHOLEN_MINUTEN = 30  # nach einem Fehler frühestens dann noch einmal
+ABRUFE_AM_TAG = 8000  # davon 10.000 frei; der Rest bleibt für ganze Listen und den Knopf
+FILTER = ("offen", "alle", "gesehen")
 GANZ_NEU_TAGE = 7  # so oft (je Abo bis zu 6 Tage versetzt) wird die ganze Liste statt nur der neuen Videos geholt
 GLEICHZEITIG = 4  # so viele Abos werden gleichzeitig geholt
 RUECKGAENGIG_MINUTEN = 10
 TEXTE_DATEI = f"{DOMAIN}_texte.db"  # Beschreibungen der Videos, nur für die Suche
 TEXTE_START_SEKUNDEN = 90  # Beschreibungen erst nachholen, wenn Home Assistant fertig gestartet ist
 TAKT_SEKUNDEN = 15  # so oft wird die Stelle am TV mitgeschrieben
+REIHE_ENDE_SEKUNDEN = 12  # so kurz vor Schluss gilt ein Abbruch am TV als Ende der Folge
+REIHE_GEDULD_SEKUNDEN = 90  # so lange darf der TV etwas anderes zeigen, bevor „Nacheinander“ endet
 START_WARTEN_SEKUNDEN = 25  # so lange darf der TV zum Einschalten brauchen

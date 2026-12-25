@@ -6,6 +6,7 @@ import asyncio
 from contextlib import nullcontext
 from datetime import datetime, timedelta
 import logging
+import math
 from typing import Any
 import uuid
 
@@ -14,13 +15,14 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event, async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from . import logik
 from .const import (
-    AKTUALISIEREN_STUNDEN,
+    ABRUFE_AM_TAG,
+    AKTUALISIEREN_MINUTEN,
     DIENST_ABSPIELEN,
     DIENST_AKTUALISIEREN,
     DIENST_ALLE_GESEHEN,
@@ -30,11 +32,15 @@ from .const import (
     DIENST_LISTE_ANLEGEN,
     DIENST_LISTE_ENTFERNEN,
     DIENST_LISTE_VIDEOS,
+    DIENST_NACHEINANDER,
     DIENST_SERIE_AENDERN,
     DIENST_SERIE_ENTFERNEN,
     DIENST_SERIE_HINZUFUEGEN,
+    FILTER,
     GANZ_NEU_TAGE,
     GLEICHZEITIG,
+    REIHE_ENDE_SEKUNDEN,
+    REIHE_GEDULD_SEKUNDEN,
     RUECKGAENGIG_MINUTEN,
     SIGNAL_NEU,
     SIGNAL_STELLE,
@@ -45,6 +51,7 @@ from .const import (
     TAKT_SEKUNDEN,
     TEXTE_DATEI,
     TEXTE_START_SEKUNDEN,
+    WIEDERHOLEN_MINUTEN,
 )
 from .quellen import QuellenFehler, YouTube
 from .texte import Beschreibungen
@@ -58,7 +65,8 @@ class SerienKern:
         self.entry = entry
         self._store: Store[dict[str, Any]] = Store(hass, SPEICHER_VERSION, SPEICHER_SCHLUESSEL)
         self._zugang: Store[dict[str, Any]] = Store(hass, SPEICHER_VERSION, SPEICHER_ZUGANG, private=True)
-        self.daten: dict[str, Any] = {"serien": [], "tv": {}, "listen": []}
+        self.daten: dict[str, Any] = {"serien": [], "tv": {}, "listen": [], "minuten": AKTUALISIEREN_MINUTEN, "filter": FILTER[0],
+                                      "alle_am": ""}
         self._schluessel = ""
         self._texte = Beschreibungen(hass.config.path(TEXTE_DATEI))
         self._texte_holt = False
@@ -70,6 +78,9 @@ class SerienKern:
         self._voll: dict[str, dict[str, Any]] = {}  # fertige Ansichten; bei Tausenden Folgen teuer zu bauen
         self._stand_nr = int(dt_util.utcnow().timestamp())
         self._rueck: dict[str, Any] | None = None  # letztes „Alle als gesehen“, nur im Arbeitsspeicher
+        self._reihe: dict[str, Any] | None = None  # „Nacheinander abspielen“, nur im Arbeitsspeicher
+        self._ab_reihe: Any = None  # Wecker zum Ende der Folge
+        self._versuch: dict[str, datetime] = {}  # je Abo: letzter Abruf, auch ein misslungener
         self._ab: list[Any] = []
         self._ab_tv: Any = None
 
@@ -79,7 +90,8 @@ class SerienKern:
         daten = await self._store.async_load()
         if isinstance(daten, dict):
             self.daten = {"serien": daten.get("serien") or [], "tv": daten.get("tv") or {},
-                          "listen": daten.get("listen") or []}
+                          "listen": daten.get("listen") or [], "minuten": daten.get("minuten", AKTUALISIEREN_MINUTEN),
+                          "filter": daten.get("filter") or FILTER[0], "alle_am": daten.get("alle_am") or ""}
             for serie in self.daten["serien"]:
                 serie["reihenfolge"] = logik.reihenfolge_fuer(serie.get("art") or "", serie.get("reihenfolge") or "datum")
                 if serie["reihenfolge"].startswith("datum"):
@@ -89,13 +101,15 @@ class SerienKern:
     async def async_start(self) -> None:
         self._tv_beobachten()
         self._ab.append(async_track_time_interval(self.hass, self._takt, timedelta(seconds=TAKT_SEKUNDEN)))
-        self._ab.append(async_track_time_interval(self.hass, self._regelmaessig, timedelta(minutes=30)))
+        self._ab.append(async_track_time_interval(self.hass, self._regelmaessig, timedelta(minutes=1)))
         self.entry.async_create_background_task(self.hass, self._regelmaessig(), "pebs_youtube_serien_start")
         self._ab.append(async_track_time_interval(self.hass, self._texte_nachholen, timedelta(minutes=30)))
         self.entry.async_create_background_task(self.hass, self._texte_nachholen(warten=TEXTE_START_SEKUNDEN),
                                                 "pebs_youtube_serien_texte")
 
     async def async_stop(self) -> None:
+        self._reihe = None
+        self._wecker_aus()
         for ab in self._ab:
             ab()
         self._ab.clear()
@@ -133,7 +147,9 @@ class SerienKern:
                                  "gesehen": rueck["gesehen"],
                                  "bis": (rueck["zeit"] + timedelta(minutes=RUECKGAENGIG_MINUTEN)).isoformat()}
                 if rueck else None,
-                "listen": [self._liste_kurz(x) for x in self.daten["listen"]],
+                "listen": [self._liste_kurz(x) for x in self.daten["listen"]], "filter": self.daten["filter"],
+                "auto": {"minuten": self.daten["minuten"], "mindestens": self._mindestens(), "am": self._alle_am()},
+                "reihe": self._reihe_ansicht(),
                 "tv": {**tv, "bereit": self._bereit(tv["start"]), "auswahl_start": self._auswahl("androidtv_remote"),
                        "auswahl_status": self._auswahl("cast")}}
 
@@ -148,11 +164,15 @@ class SerienKern:
         """Für die Übersicht: ohne die Folgenliste."""
         voll = self._ansicht(serie)
         return {**{k: v for k, v in voll.items() if k not in ("folgen", "index")}, "geladen": bool(voll["folgen"]),
-                "holt": serie["id"] in self._holt}
+                "holt": serie["id"] in self._holt, "fehler": serie.get("fehler") or "",
+                "wartet": bool(serie.get("wartet")), "aktualisiert": serie.get("aktualisiert") or ""}
 
     def serie_voll(self, kennung: str) -> dict[str, Any]:
         serie = self._serie(kennung)
         return {**self._kurz(serie), "folgen": self._ansicht(serie)["folgen"]}
+
+    def _offene(self, serien: list[dict[str, Any]]) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+        return [(s, f) for s in serien for f in self._ansicht(s)["folgen"] if not f["weg"] and not f["gesehen"]]
 
     def _index(self, serie: dict[str, Any]) -> dict[str, dict[str, Any]]:
         voll = self._ansicht(serie)
@@ -328,6 +348,11 @@ class SerienKern:
 
     @callback
     def _mitschreiben(self) -> None:
+        self._verfolgen()
+        if self._reihe and not self._reihe["startet"]:
+            self._reihe_pruefen(self._reihe)
+
+    def _verfolgen(self) -> None:
         tv = self._tv_stand()
         jetzt = dt_util.utcnow().timestamp()
         s = self._sitzung
@@ -368,6 +393,8 @@ class SerienKern:
             return False
         if s.titel:
             return titel != s.titel
+        if titel == s.vorher:
+            return True
         serie = next((x for x in self.daten["serien"] if x["id"] == s.serie), None)
         gleiche = [f["id"] for f in (serie or {}).get("folgen") or []
                    if titel in (logik.norm(f["titel"]), logik.norm(f["original"]))]
@@ -375,6 +402,15 @@ class SerienKern:
 
     def _erkennen(self, tv: logik.TvStand, jetzt: float) -> logik.Sitzung | None:
         """Auch mit der Fernbedienung gestartete Folgen (oder die nächste per Autoplay) werden mitgeschrieben."""
+        if self._reihe:  # nach einer kurzen Lücke: auch mit übersetztem Titel wiedererkennen
+            sid, fid = self._reihe["aktuell"]
+            f = self._folge(sid, fid)
+            neu = logik.Sitzung(sid, fid, f["dauer"], beginn=jetzt, vorher=self._reihe["vorher"]) if f else None
+            if f and neu and logik.passt(f, tv, gestartet=True) and not self._andere_folge(neu, tv):
+                stand = (self._serie(sid).get("stand") or {}).get(fid) or {}
+                neu.ziel, neu.fertig = float(stand.get("stelle") or 0), bool(stand.get("gesehen"))
+                self._sitzung = neu
+                return neu
         for serie in self.daten["serien"]:
             for f in serie.get("folgen") or []:
                 if logik.passt(f, tv):
@@ -393,6 +429,146 @@ class SerienKern:
                 "entity_id": self._tv()["status"], "seek_position": ziel}, blocking=True)
         except HomeAssistantError as err:
             _LOGGER.warning("Der TV lässt sich nicht an die gespeicherte Stelle spulen: %s", err)
+
+    # ------------------------------------------------------------ Nacheinander abspielen
+
+    def _reihe_serien(self, kennung: str) -> list[dict[str, Any]]:
+        return [s for s in self.daten["serien"] if (s["id"] == kennung if kennung else s.get("in_allen", True))]
+
+    def _reihe_offen(self, r: dict[str, Any]) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+        """Was noch kommt, das älteste zuerst. Neue Videos, die unterwegs dazukommen, sind dabei."""
+        offen = [x for x in self._offene(self._reihe_serien(r["serie"])) if x[1]["id"] not in r["gespielt"]]
+        return sorted(offen, key=lambda x: (x[1]["datum"], x[1]["id"]))
+
+    def _reihe_ansicht(self) -> dict[str, Any] | None:
+        r = self._reihe
+        if not r:
+            return None
+        offen = self._reihe_offen(r)
+        name = next((s.get("name") or "" for s in self.daten["serien"] if s["id"] == r["serie"]), "")
+        return {"serie": r["serie"], "name": name, "startet": r["startet"], "offen": len(offen),
+                "rest": sum(max(0, f["dauer"] - f["stelle"]) for _, f in offen),
+                "naechste": {"titel": offen[0][1]["titel"], "abo": offen[0][0].get("name") or ""} if offen else None}
+
+    @callback
+    def _wecker_aus(self) -> None:
+        if self._ab_reihe:
+            self._ab_reihe()
+            self._ab_reihe = None
+
+    @callback
+    def _reihe_beenden(self) -> None:
+        self._wecker_aus()
+        if self._reihe:
+            self._reihe = None
+            async_dispatcher_send(self.hass, SIGNAL_NEU)
+
+    def _tv_an(self) -> bool:
+        s = self.hass.states.get(self._tv()["start"])
+        return bool(s and s.state not in ("off", "standby", "unavailable"))
+
+    def _reihe_wecker(self, r: dict[str, Any], sekunden: float) -> None:
+        """Gleich ist die Folge zu Ende: dann die nächste starten."""
+        self._wecker_aus()
+
+        @callback
+        def ende(_jetzt: Any) -> None:
+            self._ab_reihe = None
+            if self._reihe is not r or r["startet"]:
+                return
+            if not self._tv_an():  # ausgeschaltet – nicht wieder einschalten
+                self._reihe_beenden()
+                return
+            r["startet"] = True
+            self.entry.async_create_background_task(self.hass, self._reihe_von_selbst(r), "pebs_youtube_serien_reihe")
+
+        self._ab_reihe = async_call_later(self.hass, sekunden, ende)
+
+    @callback
+    def _reihe_pruefen(self, r: dict[str, Any]) -> None:
+        """Läuft die Folge der Reihe noch? Zum Ende den Wecker stellen; schaut jemand etwas anderes, aufhören."""
+        jetzt = dt_util.utcnow().timestamp()
+        s = self._sitzung
+        if s and (s.serie, s.folge) == r["aktuell"]:
+            if not s.erkannt:
+                return  # der TV lädt noch; nach 3 Minuten gibt _verfolgen auf
+            rest = s.dauer - s.stelle
+            r.update(lebt=jetzt, rest=rest, lief=s.lief)
+            if s.lief and rest <= 2 * TAKT_SEKUNDEN + 10:
+                self._reihe_wecker(r, max(0.0, rest) + (5 if s.geschaetzt else 0.5))
+            elif rest <= 2 and s.fertig:
+                self._reihe_wecker(r, 0.5)  # am Ende stehen geblieben
+            else:
+                self._wecker_aus()
+            return
+        if r["rest"] is not None and r["rest"] - (jetzt - r["lebt"] if r["lief"] else 0) <= REIHE_ENDE_SEKUNDEN:
+            if not self._ab_reihe or not r["zu_ende"]:
+                r["zu_ende"] = True
+                self._reihe_wecker(r, 3)  # zu Ende; kurz warten, ob der TV gerade ausgeht
+            return
+        self._wecker_aus()
+        if not self._tv_an() or jetzt - r["lebt"] > REIHE_GEDULD_SEKUNDEN:
+            self._reihe_beenden()
+
+    async def _reihe_von_selbst(self, r: dict[str, Any]) -> None:
+        sid, fid = r["aktuell"]
+        if self._folge(sid, fid):
+            self._stand_setzen(sid, fid, gesehen=True, stelle=0)
+        try:
+            if not await self._reihe_weiter(r, einschalten=False):
+                self._reihe_beenden()
+        except HomeAssistantError as err:
+            _LOGGER.warning("Die nächste Folge lässt sich nicht starten: %s", err)
+
+    async def _reihe_weiter(self, r: dict[str, Any], *, einschalten: bool = True) -> dict[str, Any] | None:
+        """Älteste offene Folge starten. None: nichts mehr offen (oder inzwischen beendet)."""
+        self._wecker_aus()
+        r["startet"] = True
+        try:
+            async with self._start_sperre:
+                offen = self._reihe_offen(r) if self._reihe is r else []
+                if not offen:
+                    return None
+                serie, folge = offen[0]
+                r["gespielt"].add(folge["id"])
+                r.update(aktuell=(serie["id"], folge["id"]), rest=None, lief=False, zu_ende=False)
+                s = self._sitzung
+                if s and s.erkannt and s.lief and not s.fertig and (s.serie, s.folge) == r["aktuell"]:
+                    return {"serie": serie["id"], "folge": folge["id"], "titel": folge["titel"]}  # läuft schon
+                ergebnis = await self._abspielen({"serie": serie["id"], "folge": folge["id"]}, einschalten=einschalten)
+                r["vorher"] = self._sitzung.vorher if self._sitzung else ""
+                return ergebnis
+        except HomeAssistantError:
+            if self._reihe is r:
+                self._reihe_beenden()
+            raise
+        finally:
+            r.update(startet=False, lebt=dt_util.utcnow().timestamp())
+            async_dispatcher_send(self.hass, SIGNAL_NEU)
+
+    async def _d_nacheinander(self, d: dict[str, Any]) -> dict[str, Any]:
+        """Alle offenen Folgen eines Abos (ohne Angabe: aller Abos) nacheinander, die älteste zuerst."""
+        aktion = d.get("aktion") or "start"
+        if aktion == "stopp":
+            self._reihe_beenden()
+            return {"beendet": True}
+        if self._start_sperre.locked():
+            raise ServiceValidationError("Es wird gerade schon eine Folge gestartet.")
+        if aktion == "start":
+            kennung = self._serie(d["serie"])["id"] if d.get("serie") else ""
+            if not self._tv()["status"]:
+                raise ServiceValidationError("Dafür muss in den Einstellungen der Karte der Fernseher auch bei Google Cast "
+                                             "ausgewählt sein – nur so ist das Ende einer Folge zu erkennen.")
+            self._reihe = {"serie": kennung, "gespielt": set(), "aktuell": ("", ""), "startet": False, "lebt": 0.0,
+                           "rest": None, "lief": False, "zu_ende": False, "vorher": ""}
+        elif aktion != "weiter":
+            raise ServiceValidationError("Aktion: start, weiter oder stopp.")
+        elif not self._reihe:
+            raise ServiceValidationError("Es läuft gerade nichts nacheinander.")
+        if (ergebnis := await self._reihe_weiter(self._reihe)) is None:
+            self._reihe_beenden()
+            raise ServiceValidationError("Es ist keine offene Folge mehr da.")
+        return ergebnis
 
     # ------------------------------------------------------------ Serien und Stand
 
@@ -422,21 +598,40 @@ class SerienKern:
     # ------------------------------------------------------------ Folgenlisten holen
 
     async def _regelmaessig(self, _jetzt: datetime | None = None) -> None:
-        grenze = (dt_util.utcnow() - timedelta(hours=AKTUALISIEREN_STUNDEN)).isoformat(timespec="seconds")
-        faellig = [s for s in self.daten["serien"] if s.get("wartet") or (s.get("aktualisiert") or "") < grenze]
-        if faellig and self._schluessel:
-            await self._holen(faellig)
+        """Jede Minute: Sind alle Abos wieder fällig? Dazwischen nur neue und solche mit Fehler."""
+        if not self._schluessel or self._holt:
+            return
+        jetzt = dt_util.utcnow()
+        minuten = self.daten["minuten"] and max(self.daten["minuten"], self._mindestens())
+        alle = bool(minuten) and self._alle_am() <= (jetzt - timedelta(minutes=minuten)).isoformat(timespec="seconds")
+        pause = timedelta(minutes=min(minuten or WIEDERHOLEN_MINUTEN, WIEDERHOLEN_MINUTEN))
+        faellig = [s for s in self.daten["serien"] if (alle or s.get("wartet") or (minuten and s.get("fehler")))
+                   and (s["id"] not in self._versuch or jetzt - self._versuch[s["id"]] >= pause)]
+        if faellig:
+            await self._holen(faellig, alle=alle)
 
-    async def _holen(self, serien: list[dict[str, Any]]) -> list[str]:
+    def _mindestens(self) -> int:
+        """Kürzester Abstand in Minuten, mit dem das Tageskontingent des Schlüssels reicht."""
+        abrufe = sum(1 if s.get("art") != "playlist" else 2 * math.ceil(len(s.get("folgen") or [0]) / 50)
+                     for s in self.daten["serien"])
+        return max(5, math.ceil(1440 * abrufe / ABRUFE_AM_TAG))
+
+    def _alle_am(self) -> str:
+        """Wann zuletzt alle Abos geholt wurden (bis 1.5 nicht gespeichert: das am längsten nicht geholte zählt)."""
+        return self.daten["alle_am"] or min((s["aktualisiert"] for s in self.daten["serien"] if s.get("aktualisiert")),
+                                            default="")
+
+    async def _holen(self, serien: list[dict[str, Any]], *, alle: bool = False) -> list[str]:
         """Mehrere Abos gleichzeitig holen. Ein einzelnes wartet nicht auf die anderen."""
         youtube = YouTube(self.hass, self._schluessel)
         beginn = dt_util.utcnow().isoformat(timespec="seconds")
+        vorher = [(s.get("folgen"), s.get("fehler"), s.get("wartet")) for s in serien]
         for serie in serien:
+            self._versuch[serie["id"]] = dt_util.utcnow()
             self._holt[serie["id"]] = self._holt.get(serie["id"], 0) + 1
         async_dispatcher_send(self.hass, SIGNAL_NEU)
         ergebnisse = await asyncio.gather(*(self._eine_holen(youtube, s, beginn, einzeln=len(serien) == 1)
                                             for s in serien), return_exceptions=True)
-        self._speichern(bald=True)
         fehler = []
         for serie, e in zip(serien, ergebnisse, strict=True):
             if isinstance(e, BaseException):
@@ -444,6 +639,13 @@ class SerienKern:
                 e = f"{serie.get('name') or serie['link']}: unerwarteter Fehler ({type(e).__name__})"
             if e:
                 fehler.append(e)
+        if alle and len(fehler) < len(serien):
+            self.daten["alle_am"] = dt_util.utcnow().isoformat(timespec="seconds")
+        if any(s.get("folgen") is not f or (s.get("fehler"), s.get("wartet")) != (e, w)
+               for s, (f, e, w) in zip(serien, vorher, strict=True)):
+            self._speichern(bald=True)
+        else:  # nichts Neues: die große Datei nicht jedes Mal neu schreiben
+            async_dispatcher_send(self.hass, SIGNAL_NEU)
         return fehler
 
     async def _eine_holen(self, youtube: YouTube, serie: dict[str, Any], beginn: str, *, einzeln: bool) -> str:
@@ -458,7 +660,6 @@ class SerienKern:
             self._holt[serie["id"]] -= 1
             if not self._holt[serie["id"]]:
                 del self._holt[serie["id"]]
-            self._voll.pop(serie["id"], None)
             async_dispatcher_send(self.hass, SIGNAL_NEU)
 
     async def _folgen_holen(self, youtube: YouTube, serie: dict[str, Any]) -> str:
@@ -474,6 +675,10 @@ class SerienKern:
             alte = serie.get("folgen") or []
             if quelle["art"] == "kanal" and alte and ganz_am > grenze:
                 folgen = await youtube.neue_folgen(quelle, alte, serie["reihenfolge"])
+                if folgen is alte:  # nichts Neues
+                    await self._texte_sichern(youtube)
+                    serie.update(fehler="", wartet=False, aktualisiert=dt_util.utcnow().isoformat(timespec="seconds"))
+                    return ""
             else:
                 folgen = await youtube.folgen(quelle, serie["reihenfolge"])
                 ganz_am = jetzt.isoformat(timespec="seconds")
@@ -487,6 +692,7 @@ class SerienKern:
         serie.update(quelle=quelle, art=quelle["art"], folgen=folgen, bild=quelle["bild"], fehler="", wartet=False,
                      ganz_am=ganz_am, aktualisiert=dt_util.utcnow().isoformat(timespec="seconds"))
         serie["name"] = serie.get("name") or quelle["name"]
+        self._voll.pop(serie["id"], None)
         return ""
 
     # ------------------------------------------------------------ Beschreibungen für die Suche
@@ -537,6 +743,7 @@ class SerienKern:
         self._schluessel = schluessel
         await self._zugang.async_save({"schluessel": schluessel})
         async_dispatcher_send(self.hass, SIGNAL_NEU)
+        self._versuch.clear()
         if schluessel:
             self.entry.async_create_background_task(self.hass, self._regelmaessig(), "pebs_youtube_serien_holen")
         return ""
@@ -549,7 +756,7 @@ class SerienKern:
             DIENST_ALLE_GESEHEN: self._d_alle_gesehen, DIENST_EINSTELLUNGEN: self._d_einstellungen,
             DIENST_FOLGE_AENDERN: self._d_folge, DIENST_LISTE_AENDERN: self._d_liste_aendern,
             DIENST_LISTE_ANLEGEN: self._d_liste_anlegen, DIENST_LISTE_ENTFERNEN: self._d_liste_entfernen,
-            DIENST_LISTE_VIDEOS: self._d_liste_videos,
+            DIENST_LISTE_VIDEOS: self._d_liste_videos, DIENST_NACHEINANDER: self._d_nacheinander,
             DIENST_SERIE_AENDERN: self._d_serie, DIENST_SERIE_ENTFERNEN: self._d_entfernen,
             DIENST_SERIE_HINZUFUEGEN: self._d_hinzufuegen,
         }[name](d)
@@ -557,10 +764,11 @@ class SerienKern:
     async def _d_abspielen(self, d: dict[str, Any]) -> dict[str, Any]:
         if self._start_sperre.locked():
             raise ServiceValidationError("Es wird gerade schon eine Folge gestartet.")
+        self._reihe_beenden()  # wer selbst eine Folge wählt, will nur diese
         async with self._start_sperre:
             return await self._abspielen(d)
 
-    async def _abspielen(self, d: dict[str, Any]) -> dict[str, Any]:
+    async def _abspielen(self, d: dict[str, Any], *, einschalten: bool = True) -> dict[str, Any]:
         serie = self._serie(d.get("serie"))
         folge_id = d.get("folge") or self._ansicht(serie)["naechste"]
         if not folge_id:
@@ -577,6 +785,8 @@ class SerienKern:
         stand = (serie.get("stand") or {}).get(folge_id) or {}
         stelle = 0 if d.get("von_vorn") or stand.get("gesehen") else int(stand.get("stelle") or 0)
         if self.hass.states.get(tv["start"]).state in ("off", "standby"):
+            if not einschalten:
+                raise HomeAssistantError("Der Fernseher ist inzwischen aus.")
             await self.hass.services.async_call("media_player", "turn_on", {"entity_id": tv["start"]}, blocking=True)
             for _ in range(START_WARTEN_SEKUNDEN):
                 await asyncio.sleep(1)
@@ -585,8 +795,12 @@ class SerienKern:
             else:
                 raise HomeAssistantError("Der Fernseher ist nicht angegangen. Bitte einschalten und noch einmal tippen.")
             await asyncio.sleep(4)  # der Startbildschirm nimmt Links erst nach einem Moment an
+        alt, stand_tv = self._sitzung, self._tv_stand()
+        vorher = logik.norm(stand_tv.titel) if stand_tv else ""
+        if alt and alt.folge == folge_id or vorher in (logik.norm(folge["titel"]), logik.norm(folge["original"])):
+            vorher = ""  # dieselbe Folge noch einmal
         self._sitzung = logik.Sitzung(serie["id"], folge_id, folge["dauer"], ziel=float(stelle), selbst=True,
-                                      beginn=dt_util.utcnow().timestamp())
+                                      beginn=dt_util.utcnow().timestamp(), vorher=vorher)
         adresse = f"https://www.youtube.com/watch?v={folge_id}" + (f"&t={stelle}s" if stelle else "")
         try:
             await self.hass.services.async_call("media_player", "play_media", {
@@ -601,10 +815,30 @@ class SerienKern:
     async def _d_aktualisieren(self, d: dict[str, Any]) -> dict[str, Any]:
         if not self._schluessel:
             raise ServiceValidationError("Es fehlt noch der YouTube-Schlüssel (Einstellungen der Karte).")
-        fehler = await self._holen([self._serie(d["serie"])] if d.get("serie") else list(self.daten["serien"]))
+        fehler = await self._holen([self._serie(d["serie"])] if d.get("serie") else list(self.daten["serien"]),
+                                   alle=not d.get("serie"))
         return {"fehler": fehler}
 
     async def _d_einstellungen(self, d: dict[str, Any]) -> dict[str, Any]:
+        if "minuten" in d:
+            text = str(d["minuten"]).strip().removesuffix(".0")
+            minuten = int(text) if text.isascii() and text.isdigit() else -1
+            mindestens = self._mindestens()
+            if minuten and not mindestens <= minuten <= 10080:
+                raise ServiceValidationError(f"Bitte eine Zahl von {mindestens} bis 10080 Minuten eintragen (0: nie von selbst). "
+                                             f"Öfter reicht bei deinen Abos das Tageskontingent von YouTube nicht.")
+        if "filter" in d and d["filter"] not in FILTER:
+            raise ServiceValidationError(f"Standardansicht: {', '.join(FILTER)}.")
+        if "minuten" in d:
+            self.daten["minuten"] = minuten
+        if "filter" in d:
+            self.daten["filter"] = d["filter"]
+        if "tv_start" in d or "tv_status" in d:
+            self._tv_einstellen(d)
+        self._speichern(bald=True)
+        return {"tv": self._tv(), "minuten": self.daten["minuten"], "filter": self.daten["filter"]}
+
+    def _tv_einstellen(self, d: dict[str, Any]) -> None:
         for feld, plattform in (("tv_start", "androidtv_remote"), ("tv_status", "cast")):
             if feld not in d:
                 continue
@@ -613,9 +847,8 @@ class SerienKern:
                 raise ServiceValidationError(f"„{wert}“ ist kein passender Fernseher.")
             self.daten["tv"][feld.removeprefix("tv_")] = wert
         self._sitzung = None
+        self._reihe_beenden()
         self._tv_beobachten()
-        self._speichern(bald=True)
-        return {"tv": self._tv()}
 
     async def _d_hinzufuegen(self, d: dict[str, Any]) -> dict[str, Any]:
         link = str(d.get("link") or "").strip()
@@ -659,6 +892,8 @@ class SerienKern:
             serie["name"] = str(d["name"]).strip()
         if "shorts" in d:
             serie["shorts"] = bool(d["shorts"])
+        if "in_allen" in d:
+            serie["in_allen"] = bool(d["in_allen"])
         if "ohne_worte" in d:
             worte = d["ohne_worte"]
             worte = worte.split(",") if isinstance(worte, str) else worte or []
