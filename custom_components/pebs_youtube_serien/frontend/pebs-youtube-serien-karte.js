@@ -6,7 +6,7 @@
  * Änderungen über …/abonnieren, Aktionen über die Dienste.
  * Optionen: serie (Name oder Kennung, zeigt nur diese), titel.
  */
-const VERSION = "1.4.1";
+const VERSION = "1.5.0";
 const DOMAIN = "pebs_youtube_serien";
 const HERKUNFT = "peBs YouTube-Serien";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -1882,7 +1882,7 @@ class PebsYoutubeSerienKarte extends HTMLElement {
   _leiste(s, folgen) {
     const offen = s.anzahl - s.gesehen, weg = folgen.filter((f) => f.weg).length;
     const knopf = (id, text) => `<button type="button" class="chip${this._filter === id ? " an" : ""}" data-aktion="filter" data-wert="${id}">${text}</button>`;
-    return `<div class="leiste"><div class="chips">${knopf("offen", `Offen ${zahl(offen)}`)}${knopf("gesehen", `Gesehen ${zahl(s.gesehen)}`)}${weg ? knopf("weg", `Ausgelassen ${zahl(weg)}`) : ""}</div>
+    return `<div class="leiste"><div class="chips">${knopf("alle", `Alle ${zahl(s.anzahl)}`)}${knopf("offen", `Offen ${zahl(offen)}`)}${knopf("gesehen", `Gesehen ${zahl(s.gesehen)}`)}${weg ? knopf("weg", `Ausgelassen ${zahl(weg)}`) : ""}</div>
       <input id="suche" class="suchfeld" type="search" placeholder="Folge suchen" aria-label="Folge suchen" value="${esc(this._suche)}"></div>
       <div class="chips sortieren"><span><ha-icon icon="mdi:sort"></ha-icon>Sortieren</span>${reihenfolgen(s).map(([id, text]) => `<button type="button" class="chip${s.reihenfolge === id ? " an" : ""}" data-aktion="sortieren" data-serie="${esc(s.id)}" data-wert="${id}" aria-pressed="${s.reihenfolge === id}">${text}</button>`).join("")}</div><div class="knoepfe">${offen ? this._alleKnopf(s.id, offen) : ""}${s.gesehen ? this._alleKnopf(s.id, s.gesehen, true) : ""}<button type="button" class="knopf flach klein${this._auswahl ? " an" : ""}" data-aktion="auswahl" aria-pressed="${!!this._auswahl}"><ha-icon icon="mdi:checkbox-multiple-marked-outline"></ha-icon><span>${this._auswahl ? "Auswahl beenden" : "Mehrere auswählen"}</span></button></div>`;
   }
@@ -1900,7 +1900,8 @@ class PebsYoutubeSerienKarte extends HTMLElement {
     const texte = this._texte?.serie === s.id && this._texte.suche === this._suche.trim() ? this._texte : null;
     const wo = (f) => f.weg ? "weg" : f.gesehen ? "gesehen" : "offen";
     const treffer = such ? folgen.filter((f) => enthaelt(f.titel, worte) || (texte && f.id in texte.treffer)) : folgen;
-    const alle = treffer.filter((f) => wo(f) === this._filter);
+    // „Alle“: Offenes und Gesehenes gemeinsam in der eingestellten Reihenfolge, Ausgelassenes bleibt für sich
+    const alle = treffer.filter((f) => this._filter === "alle" ? !f.weg : wo(f) === this._filter);
     if (this._filter === "gesehen" && s.reihenfolge !== "datum_neu") alle.reverse(); // zuletzt Gesehenes nach oben
     const kopf = such ? this._suchKopf(s, treffer, alle.length, texte, wo) : "";
     if (!alle.length) return kopf || `<p class="leise">Hier ist nichts.</p>`;
@@ -1909,8 +1910,8 @@ class PebsYoutubeSerienKarte extends HTMLElement {
 
   /* Über den Treffern: Anzahl, Treffer unter den anderen Filtern, Stand der Beschreibungen, Suche bei YouTube */
   _suchKopf(s, treffer, hier, texte, wo) {
-    const namen = { offen: "Offen", gesehen: "Gesehen", weg: "Ausgelassen" };
-    const mehr = Object.keys(namen).filter((id) => id !== this._filter).map((id) => [id, treffer.filter((f) => wo(f) === id).length]).filter(([, n]) => n);
+    const namen = { alle: "Alle", offen: "Offen", gesehen: "Gesehen", weg: "Ausgelassen" };
+    const mehr = (this._filter === "alle" ? ["weg"] : ["offen", "gesehen", "weg"].filter((id) => id !== this._filter)).map((id) => [id, treffer.filter((f) => wo(f) === id).length]).filter(([, n]) => n);
     const lang = this._suche.trim().length >= 3;
     const stand = !lang ? "Ab 3 Zeichen werden auch die Beschreibungen durchsucht."
       : !texte ? "Beschreibungen werden durchsucht …"
@@ -1933,9 +1934,10 @@ class PebsYoutubeSerienKarte extends HTMLElement {
   _zeile(s, f, gemerkt, liste, fund = "") {
     const wahl = !liste && this._auswahl, an = !!wahl && wahl.has(f.id), auf = !wahl && this._auf === f.id;
     const icon = wahl ? (an ? "mdi:checkbox-marked" : "mdi:checkbox-blank-outline") : f.gesehen ? "mdi:check-circle" : auf ? "mdi:chevron-up" : "mdi:chevron-down";
-    return `<div class="folge${auf ? " auf" : ""}${an ? " gewaehlt" : ""}${f.gesehen ? " fertig" : ""}"><div class="z-reihe"><button type="button" class="zeile" data-aktion="${wahl ? "waehlen" : "auf"}" data-folge="${esc(f.id)}" ${wahl ? `aria-pressed="${an}"` : `aria-expanded="${auf}"`}>
+    const neu = this._filter === "alle" && !f.gesehen; // nur dort stehen Offenes und Gesehenes gemischt
+    return `<div class="folge${neu ? " neu" : ""}${auf ? " auf" : ""}${an ? " gewaehlt" : ""}${f.gesehen ? " fertig" : ""}"><div class="z-reihe"><button type="button" class="zeile" data-aktion="${wahl ? "waehlen" : "auf"}" data-folge="${esc(f.id)}" ${wahl ? `aria-pressed="${an}"` : `aria-expanded="${auf}"`}>
       <span class="klein-bild"><img src="${bild(f.id)}" alt="" loading="lazy"><i>${zeit(f.dauer)}</i>${this._balken(f)}</span>
-      <span class="z-text"><b>${f.nr && !liste ? `${f.nr}. ` : ""}${esc(f.titel)}</b><small>${liste ? `${esc(f.abo)} · ` : ""}${datum(f.datum)}${f.stelle && !f.gesehen ? ` · bis ${f.geschaetzt ? "ca. " : ""}${zeit(f.stelle)} gesehen` : ""}${f.weg && !liste ? ` · ausgelassen: ${esc(f.weg)}` : ""}</small>${fund ? `<small class="fund">Beschreibung: ${esc(fund)}</small>` : ""}</span>
+      <span class="z-text"><b>${neu ? `<span class="marke">${f.stelle ? "Angefangen" : "Neu"}</span>` : ""}${f.nr && !liste ? `${f.nr}. ` : ""}${esc(f.titel)}</b><small>${liste ? `${esc(f.abo)} · ` : ""}${datum(f.datum)}${f.stelle && !f.gesehen ? ` · bis ${f.geschaetzt ? "ca. " : ""}${zeit(f.stelle)} gesehen` : ""}${f.weg && !liste ? ` · ausgelassen: ${esc(f.weg)}` : ""}</small>${fund ? `<small class="fund">Beschreibung: ${esc(fund)}</small>` : ""}</span>
       <ha-icon icon="${icon}"></ha-icon></button>${wahl ? "" : `<button type="button" class="plus${gemerkt.has(f.id) ? " drin" : ""}" data-aktion="merken" data-serie="${esc(s.id)}" data-folge="${esc(f.id)}" aria-label="Zu Listen hinzufügen" title="Zu Listen hinzufügen"><ha-icon icon="${gemerkt.has(f.id) ? "mdi:playlist-check" : "mdi:plus"}"></ha-icon></button>`}</div>${auf ? (liste ? this._listenDetails(liste, s, f) : this._details(s, f)) : ""}</div>`;
   }
 
@@ -1988,10 +1990,15 @@ class PebsYoutubeSerienKarte extends HTMLElement {
       <li><b>Meine Listen</b> findest du oben in der Übersicht. Umbenennen und Löschen geht in der Liste über das Zahnrad.</li>
       <li>Die Listen gibt es nur in Home Assistant, nicht bei YouTube. „Gesehen“ und die Stelle gelten gemeinsam mit dem Abo.</li>
       <li>Entfernst du ein Abo, bleiben seine Videos in den Listen, starten dann aber nur noch auf diesem Gerät.</li></ul>`)
+      + e("alle", "Alle Folgen auf einmal (neu in 1.5)", `<ul>
+      <li><b>„Alle“</b> über der Folgenliste zeigt Offenes und Gesehenes zusammen, in der Reihenfolge, die unter „Sortieren“ eingestellt ist.</li>
+      <li>Was du noch nicht gesehen hast, ist farbig hinterlegt und trägt <b>„Neu“</b>, oder <b>„Angefangen“</b>, wenn eine Stelle gespeichert ist. Gesehenes hat ein blasses Bild und einen grünen Haken.</li>
+      <li>Ausgelassenes, z. B. Shorts, steht weiterhin nur unter „Ausgelassen“.</li>
+      <li>In deinen eigenen Listen ist Nichtgesehenes unter „Alle“ genauso markiert.</li></ul>`)
       + e("suche", "Video in einem Abo suchen (neu in 1.4)", `<ul>
       <li>„Folge suchen“ über der Folgenliste durchsucht Titel und ab 3 Zeichen auch die <b>Beschreibungen</b>. Bei mehreren Wörtern müssen alle vorkommen, die Reihenfolge ist egal.</li>
       <li>Steht ein Wort nur in der Beschreibung, zeigt die Zeile die Fundstelle.</li>
-      <li>Treffer unter „Offen“, „Gesehen“ und „Ausgelassen“ stehen getrennt; die Knöpfe darüber wechseln dorthin.</li>
+      <li>Treffer unter „Offen“, „Gesehen“ und „Ausgelassen“ stehen getrennt; die Knöpfe darüber wechseln dorthin. „Alle“ durchsucht Offenes und Gesehenes zusammen.</li>
       <li><b>Gesprochener Text</b> lässt sich nicht durchsuchen: YouTube gibt Untertitel über seine offizielle Schnittstelle nur an den Besitzer des Videos heraus. „Im Kanal bei YouTube suchen“ öffnet stattdessen die Suche von YouTube.</li></ul>`)
       + e("aktualisieren", "Was macht „Aktualisieren“?", `<ul>
       <li>In der Übersicht fragt der Knopf bei YouTube für <b>alle</b> Abos nach neuen Videos, im Abo nur für <b>dieses</b>.</li>
@@ -2183,7 +2190,8 @@ class PebsYoutubeSerienKarte extends HTMLElement {
       .summe { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--ink2); font-size: 13px; margin: 8px 0; }
       .gruppe { margin: 14px 0 2px; padding: 0 4px 4px; font-size: 15px; color: var(--akzent); border-bottom: 1px solid var(--rand); } .zeile.abo { border-bottom: 1px solid var(--rand); } .abo .offen { color: var(--akzent); } .abo .offen.null { color: var(--ink2); font-weight: 400; } .abo .z-text b { font-size: 15px; }
       .eine { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; } .rot { color: var(--rot); } .dreht { animation: dreht 1.1s linear infinite; } @keyframes dreht { to { transform: rotate(360deg); } } @media (prefers-reduced-motion: reduce) { .dreht { animation: none; } }
-      .folge { border-bottom: 1px solid var(--rand); } .folge.auf { background: var(--wash); border-radius: 10px; }
+      .folge.neu { background: color-mix(in srgb, var(--akzent) 14%, transparent); box-shadow: inset 4px 0 0 var(--akzent); } .neu .zeile { padding-left: 12px; } .neu .z-text b { font-weight: 700; } .marke { display: inline-block; background: var(--akzent); color: var(--text-primary-color, #fff); border-radius: 9px; padding: 1px 8px; margin-right: 6px; font-size: 11px; font-weight: 700; }
+      .folge { border-bottom: 1px solid var(--rand); } .folge.auf { border-radius: 10px; } .folge.auf:not(.neu) { background: var(--wash); }
       .zeile { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: left; padding: 8px 4px; cursor: pointer; } .zeile > ha-icon { flex: none; color: var(--ink2); } .fertig .zeile > ha-icon { color: var(--gut); } .fertig img { opacity: .55; }
       .klein-bild { position: relative; flex: 0 0 112px; aspect-ratio: 16/9; border-radius: 8px; overflow: hidden; background: #000; } .klein-bild i { position: absolute; right: 4px; bottom: 6px; font-style: normal; font-size: 11px; color: #fff; background: rgba(0,0,0,.75); border-radius: 4px; padding: 0 4px; }
       .z-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; } .z-text b { font-weight: 500; overflow-wrap: anywhere; }
