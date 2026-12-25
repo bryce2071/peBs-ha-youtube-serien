@@ -6,7 +6,7 @@
  * Änderungen über …/abonnieren, Aktionen über die Dienste.
  * Optionen: serie (Name oder Kennung, zeigt nur diese), titel.
  */
-const VERSION = "1.7.0";
+const VERSION = "1.8.0";
 const DOMAIN = "pebs_youtube_serien";
 const HERKUNFT = "peBs YouTube-Serien";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -1817,9 +1817,9 @@ class PebsYoutubeSerienKarte extends HTMLElement {
     const unten = s.fehler ? `<small class="rot">${esc(s.fehler)}</small>`
       : n ? `<small class="eine">${esc(n.titel)}</small><small>${datum(n.datum)}${offen ? ` · noch ${spanne(s.rest_sekunden)}` : ""}${this._aboSort === "neu" && s.hinzugefuegt ? ` · hinzugefügt ${datum(s.hinzugefuegt)}` : ""}</small>`
         : `<small>${s.holt || s.wartet ? (this._d.schluessel ? "Folgen werden geladen …" : "wartet auf den Schlüssel") : "Keine Folgen gefunden"}</small>`;
-    return `<button type="button" class="zeile abo" data-aktion="serie" data-serie="${esc(s.id)}">
+    return `<button type="button" class="zeile abo${offen ? " hat-neue" : ""}" data-aktion="serie" data-serie="${esc(s.id)}">
       <span class="klein-bild">${n ? `<img src="${bild(n.id)}" alt="" loading="lazy">` : ""}</span>
-      <span class="z-text"><b>${esc(s.name || s.link)} <span class="offen${offen ? "" : " null"}">(${zahl(offen)})</span></b>${unten}</span>
+      <span class="z-text"><b>${esc(s.name || s.link)} <span class="offen${offen ? "" : " null"}" title="${zahl(offen)} nicht gesehen">${zahl(offen)}</span></b>${unten}</span>
       <ha-icon icon="${s.holt ? "mdi:refresh" : "mdi:chevron-right"}"${s.holt ? ` class="dreht"` : ""}></ha-icon></button>`;
   }
 
@@ -2036,10 +2036,10 @@ class PebsYoutubeSerienKarte extends HTMLElement {
       <li>Jede Zeile ist ein Abo mit dem Bild seines neuesten Videos. Antippen öffnet das Abo.</li>
       <li><b>Blättern (neu in 1.3):</b> Im Abo stehen oben links das vorherige und oben rechts das nächste Abo – in der eingestellten Sortierung. Ist eine Abo-Suche eingetragen, blätterst du nur durch deren Treffer.</li>
       <li><b>Zurück (neu in 1.3):</b> „Alle Abos“ führt genau an die Stelle der Liste, an der du sie verlassen hast. Unter Zahnrad → „Zurück zur Übersicht“ kannst du stattdessen das zuletzt angesehene Abo wählen.</li>
-      <li><b>Große Zahl oben (neu in 1.6):</b> so viele Videos hast du in allen Abos zusammen noch nicht gesehen, dazu ihre gesamte Dauer. <b>Neu in 1.7:</b> Abos, bei denen im Zahnrad „Mitspielen …“ ausgeschaltet ist, zählen hier nicht mit. Darunter steht, wie viele das sind; ihre eigene Zahl in Klammern bleibt.</li>
-      <li><b>Zahl in Klammern:</b> so viele Folgen hast du noch nicht gesehen. Ausgelassenes, z. B. Shorts, zählt nicht mit.</li>
+      <li><b>Große Zahl oben (neu in 1.6):</b> so viele Videos hast du in allen Abos zusammen noch nicht gesehen, dazu ihre gesamte Dauer. <b>Neu in 1.7:</b> Abos, bei denen im Zahnrad „Mitspielen …“ ausgeschaltet ist, zählen hier nicht mit. Darunter steht, wie viele das sind; ihre eigene Zahl neben dem Namen bleibt.</li>
+      <li><b>Zahl neben dem Namen:</b> so viele Folgen hast du noch nicht gesehen. <b>Neu in 1.8:</b> groß auf farbigem Feld, die ganze Zeile ist farbig hinterlegt. Eine 0 bleibt klein und grau. Ausgelassenes, z. B. Shorts, zählt nicht mit.</li>
       <li><b>Sortieren:</b> „A–Z“ mit Buchstaben als Zwischenüberschrift (Sonderzeichen am Anfang zählen nicht), „Neuestes Video“ oder „Hinzugefügt“ (zuletzt hinzugefügte oben). Die Auswahl merkt sich dieses Gerät.</li>
-      <li><b>Alle als gesehen markieren:</b> in der Übersicht für alle Abos, im Abo nur für dieses. Danach zählt die Klammer nur noch neue Videos. „Alle als ungesehen markieren“ (neu in 1.4) macht im Abo das Gegenteil. 10 Minuten lang lässt sich beides zurücknehmen, solange Home Assistant nicht neu startet.</li></ul>`)
+      <li><b>Alle als gesehen markieren:</b> in der Übersicht für alle Abos, im Abo nur für dieses. Danach zählt die Zahl neben dem Namen nur noch neue Videos. „Alle als ungesehen markieren“ (neu in 1.4) macht im Abo das Gegenteil. 10 Minuten lang lässt sich beides zurücknehmen, solange Home Assistant nicht neu startet.</li></ul>`)
       + e("reihe", "Nacheinander abspielen (neu in 1.6)", `<ul>
       <li>Der Knopf <b>„Alle … offenen nacheinander abspielen“</b> startet am Fernseher die älteste nicht gesehene Folge. Ist sie zu Ende, startet von selbst die nächste – immer nach Datum, auch wenn die Liste „Neueste zuerst“ zeigt.</li>
       <li>Im Abo läuft nur dieses, in der Übersicht laufen <b>alle Abos</b> gemischt. Angefangene Folgen gehen an der gespeicherten Stelle weiter.</li>
@@ -2271,7 +2271,7 @@ class PebsYoutubeSerienKarte extends HTMLElement {
       .auto { display: flex; align-items: center; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; font-size: 13px; color: var(--ink2); margin: 8px 0; } .auto b { color: var(--ink); font-weight: 500; } .auto-feld { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; } .auto-feld input { width: 84px; margin: 0 2px; } .auto > small { flex-basis: 100%; }
       .reihe-start { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; margin: 10px 0; } #reihe .laeuft { flex-wrap: wrap; } #reihe .laeuft > div:first-of-type { flex: 1 1 200px; } #reihe .laeuft .knoepfe { flex: none; flex-direction: row; margin: 0; } .rest { color: var(--akzent); font-weight: 600; }
       .summe { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--ink2); font-size: 13px; margin: 8px 0; }
-      .gruppe { margin: 14px 0 2px; padding: 0 4px 4px; font-size: 15px; color: var(--akzent); border-bottom: 1px solid var(--rand); } .zeile.abo { border-bottom: 1px solid var(--rand); } .abo .offen { color: var(--akzent); } .abo .offen.null { color: var(--ink2); font-weight: 400; } .abo .z-text b { font-size: 15px; }
+      .gruppe { margin: 14px 0 2px; padding: 0 4px 4px; font-size: 15px; color: var(--akzent); border-bottom: 1px solid var(--rand); } .zeile.abo { border-bottom: 1px solid var(--rand); } .abo .offen { display: inline-block; min-width: 20px; margin-left: 6px; padding: 2px 10px; border-radius: 999px; background: var(--akzent); color: var(--text-primary-color, #fff); font-size: 20px; line-height: 1.25; font-weight: 700; text-align: center; vertical-align: middle; } .abo .offen.null { min-width: 0; padding: 0 7px; background: var(--wash); color: var(--ink2); font-size: 13px; font-weight: 400; } .zeile.abo.hat-neue { background: color-mix(in srgb, var(--akzent) 12%, transparent); box-shadow: inset 4px 0 0 var(--akzent); padding-left: 12px; } .abo .z-text b { font-size: 15px; }
       .eine { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; } .rot { color: var(--rot); } .dreht { animation: dreht 1.1s linear infinite; } @keyframes dreht { to { transform: rotate(360deg); } } @media (prefers-reduced-motion: reduce) { .dreht { animation: none; } }
       .folge.neu { background: color-mix(in srgb, var(--akzent) 14%, transparent); box-shadow: inset 4px 0 0 var(--akzent); } .neu .zeile { padding-left: 12px; } .neu .z-text b { font-weight: 700; } .marke { display: inline-block; background: var(--akzent); color: var(--text-primary-color, #fff); border-radius: 9px; padding: 1px 8px; margin-right: 6px; font-size: 11px; font-weight: 700; }
       .folge { border-bottom: 1px solid var(--rand); } .folge.auf { border-radius: 10px; } .folge.auf:not(.neu) { background: var(--wash); }
