@@ -132,7 +132,7 @@
         },
         "in_allen": {
           "name": "Bei allen Abos mitspielen",
-          "description": "Gehört dazu, wenn die offenen Folgen aller Abos nacheinander laufen, und zählt in der Übersicht bei den neuen Videos mit."
+          "description": "Gehört dazu, wenn die offenen Folgen aller Abos nacheinander laufen, zählt in der Übersicht bei den neuen Videos mit und wird mit allen Abos als gesehen markiert."
         }
       }
     },
@@ -214,7 +214,7 @@
     },
     "alle_gesehen": {
       "name": "Alle als gesehen markieren",
-      "description": "Hakt alle offenen Folgen eines Abos oder aller Abos ab.",
+      "description": "Hakt alle offenen Folgen eines Abos oder aller Abos ab, die bei allen Abos mitspielen.",
       "fields": {
         "serie": {
           "name": "Abo",
@@ -222,7 +222,7 @@
         },
         "alle": {
           "name": "Alle Abos",
-          "description": "Ohne Angabe eines Abos: alle Abos abhaken."
+          "description": "Ohne Angabe eines Abos: alle Abos abhaken, die bei allen Abos mitspielen."
         },
         "rueckgaengig": {
           "name": "Rückgängig",

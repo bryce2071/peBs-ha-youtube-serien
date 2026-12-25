@@ -416,6 +416,20 @@ def test_nacheinander(hass):
     lauf(ablauf())
 
 
+def test_alle_gesehen_ohne_ausgenommene(hass):
+    async def ablauf():
+        k = await bauen(hass)
+        await k.async_dienst("serie_hinzufuegen", {"link": "@test1"})
+        k.daten["serien"].append({**k.daten["serien"][0], "id": "zwei", "name": "Zwei", "stand": {}, "in_allen": False})
+        assert (await k.async_dienst("alle_gesehen", {"alle": True}))["anzahl"] == 59
+        assert [s["gesehen"] for s in k.ansicht["serien"]] == [59, 0]
+        await k.async_dienst("alle_gesehen", {"rueckgaengig": True})
+        assert (await k.async_dienst("alle_gesehen", {"serie": "zwei"}))["anzahl"] == 59  # im Abo selbst geht es
+        assert [s["gesehen"] for s in k.ansicht["serien"]] == [0, 59]
+
+    lauf(ablauf())
+
+
 def test_regelmaessig_aktualisieren(hass):
     async def ablauf():
         k = await bauen(hass)

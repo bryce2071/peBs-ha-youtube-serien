@@ -1022,7 +1022,7 @@ class SerienKern:
         return {"folge": folge["id"]}
 
     async def _d_alle_gesehen(self, d: dict[str, Any]) -> dict[str, Any]:
-        """Alle offenen Folgen eines Abos oder aller Abos abhaken, mit ``ungesehen`` alle gesehenen eines Abos wieder
+        """Alle offenen Folgen eines Abos oder aller Abos (ohne die mit ausgeschaltetem ``in_allen``) abhaken, mit ``ungesehen`` alle gesehenen eines Abos wieder
         öffnen; ``rueckgaengig`` nimmt das letzte Mal zurück."""
         gesehen = not d.get("ungesehen")
         if d.get("rueckgaengig"):
@@ -1031,7 +1031,7 @@ class SerienKern:
             raise ServiceValidationError("Bitte ein Abo angeben oder „alle“ einschalten.")
         if not gesehen and not d.get("serie"):
             raise ServiceValidationError("„Ungesehen“ geht nur für ein einzelnes Abo.")
-        serien = [self._serie(d["serie"])] if d.get("serie") else list(self.daten["serien"])
+        serien = [self._serie(d["serie"])] if d.get("serie") else self._reihe_serien("")
         jetzt = dt_util.utcnow()
         zeit = jetzt.isoformat()
         alt: list[tuple[str, str, dict[str, Any] | None]] = []

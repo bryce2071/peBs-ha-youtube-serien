@@ -6,7 +6,7 @@
  * Änderungen über …/abonnieren, Aktionen über die Dienste.
  * Optionen: serie (Name oder Kennung, zeigt nur diese), titel.
  */
-const VERSION = "1.9.0";
+const VERSION = "1.10.0";
 const DOMAIN = "pebs_youtube_serien";
 const HERKUNFT = "peBs YouTube-Serien";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -1779,16 +1779,18 @@ class PebsYoutubeSerienKarte extends HTMLElement {
   // ------------------------------------------------------------ Übersicht aller Abos
 
   _aboLeiste() {
-    const alle = this._serien(), offen = alle.reduce((n, s) => n + s.anzahl - s.gesehen, 0);
+    const alle = this._serien(), offen = alle.filter((s) => s.in_allen).reduce((n, s) => n + s.anzahl - s.gesehen, 0);
     return `<input id="abosuche" class="suchfeld" type="search" placeholder="Abo suchen" aria-label="Abo suchen" value="${esc(this._aboSuche)}">
       <div class="chips sortieren"><span><ha-icon icon="mdi:sort"></ha-icon>Sortieren</span>${Object.entries(ABO_SORTIERUNG).map(([id, text]) => `<button type="button" class="chip${this._aboSort === id ? " an" : ""}" data-aktion="abo-sortieren" data-wert="${id}" aria-pressed="${this._aboSort === id}">${text}</button>`).join("")}</div>
       <div class="summe"><span>${zahl(alle.length)} ${alle.length === 1 ? "Abo" : "Abos"}</span>${offen ? this._alleKnopf("", offen) : ""}</div>`;
   }
 
-  /* Knopf „Alle als gesehen“ mit Rückfrage; id leer: alle Abos */
+  _alleWo() { const n = this._serien().filter((s) => s.in_allen && s.anzahl > s.gesehen).length; return ` in ${zahl(n)} ${n === 1 ? "Abo" : "Abos"}`; }
+
+  /* Knopf „Alle als gesehen“ mit Rückfrage; id leer: alle Abos mit Haken „Mitspielen“ */
   _alleKnopf(id, offen, un = false) {
     const frage = this._frage === (id || "alle") + (un ? "-un" : "");
-    return `<button type="button" class="knopf flach klein${frage ? " warnung" : ""}" data-aktion="alle-gesehen" data-serie="${esc(id)}"${un ? ` data-un="1"` : ""}><ha-icon icon="${un ? "mdi:eye-off-outline" : "mdi:check-all"}"></ha-icon><span>${frage ? `Wirklich ${zahl(offen)} ${offen === 1 ? "Folge" : "Folgen"}${id ? "" : " in allen Abos"} ${un ? "wieder öffnen" : "abhaken"}?` : `Alle als ${un ? "ungesehen" : "gesehen"} markieren`}</span></button>`;
+    return `<button type="button" class="knopf flach klein${frage ? " warnung" : ""}" data-aktion="alle-gesehen" data-serie="${esc(id)}"${un ? ` data-un="1"` : ""}><ha-icon icon="${un ? "mdi:eye-off-outline" : "mdi:check-all"}"></ha-icon><span>${frage ? `Wirklich ${zahl(offen)} ${offen === 1 ? "Folge" : "Folgen"}${id ? "" : this._alleWo()} ${un ? "wieder öffnen" : "abhaken"}?` : `Alle als ${un ? "ungesehen" : "gesehen"} markieren`}</span></button>`;
   }
 
   _zurueck(s) {
@@ -1903,7 +1905,7 @@ class PebsYoutubeSerienKarte extends HTMLElement {
     return `<section class="abo-opt"><h3>Einstellungen für dieses Abo</h3><label>Name ${feld("name", s.name)}</label>
       <label>Auslassen, wenn im Titel steht ${feld("ohne_worte", s.ohne_worte.join(", "), `placeholder="z. B. Trailer, Umbau"`)}</label>
       <label class="haken"><input type="checkbox" data-feld="shorts-${esc(s.id)}" data-start="${s.shorts}"${s.shorts ? " checked" : ""}> Shorts mitzählen</label>
-      <label class="haken"><input type="checkbox" data-feld="in_allen-${esc(s.id)}" data-start="${s.in_allen}"${s.in_allen ? " checked" : ""}> Mitspielen, wenn alle Abos nacheinander laufen, und oben in der Übersicht mitzählen</label>
+      <label class="haken"><input type="checkbox" data-feld="in_allen-${esc(s.id)}" data-start="${s.in_allen}"${s.in_allen ? " checked" : ""}> Mitspielen, wenn alle Abos nacheinander laufen, oben in der Übersicht mitzählen und dort bei „Alle als gesehen markieren“ dabei sein</label>
       <p>${s.start_ab ? `Serie beginnt mit <b>${esc(start ? start.titel : "gewählter Folge")}</b>.` : "Die Serie beginnt mit der ersten Folge. Eine andere wählst du bei der Folge mit „Serie beginnt hier“."}</p>
       <div class="knoepfe"><button type="button" class="knopf klein" data-aktion="serie-speichern" data-serie="${esc(s.id)}">Speichern</button>
       ${s.start_ab ? `<button type="button" class="knopf flach klein" data-aktion="serienstart" data-serie="${esc(s.id)}" data-folge="">Mit der ersten Folge beginnen</button>` : ""}
@@ -2062,7 +2064,7 @@ class PebsYoutubeSerienKarte extends HTMLElement {
       <li><b>Große Zahl oben (neu in 1.6):</b> so viele Videos hast du in allen Abos zusammen noch nicht gesehen, dazu ihre gesamte Dauer. <b>Neu in 1.7:</b> Abos, bei denen im Zahnrad „Mitspielen …“ ausgeschaltet ist, zählen hier nicht mit. Darunter steht, wie viele das sind; ihre eigene Zahl neben dem Namen bleibt.</li>
       <li><b>Zahl neben dem Namen:</b> so viele Folgen hast du noch nicht gesehen. <b>Neu in 1.8:</b> groß auf farbigem Feld, die ganze Zeile ist farbig hinterlegt. Eine 0 bleibt klein und grau. Ausgelassenes, z. B. Shorts, zählt nicht mit.</li>
       <li><b>Sortieren:</b> „A–Z“ mit Buchstaben als Zwischenüberschrift (Sonderzeichen am Anfang zählen nicht), „Neuestes Video“ oder „Hinzugefügt“ (zuletzt hinzugefügte oben). Die Auswahl merkt sich dieses Gerät.</li>
-      <li><b>Alle als gesehen markieren:</b> in der Übersicht für alle Abos, im Abo nur für dieses. Danach zählt die Zahl neben dem Namen nur noch neue Videos. „Alle als ungesehen markieren“ (neu in 1.4) macht im Abo das Gegenteil. 10 Minuten lang lässt sich beides zurücknehmen, solange Home Assistant nicht neu startet.</li></ul>`)
+      <li><b>Alle als gesehen markieren:</b> in der Übersicht für alle Abos, im Abo nur für dieses. <b>Neu in 1.10:</b> Abos, bei denen im Zahnrad „Mitspielen …“ ausgeschaltet ist, bleiben in der Übersicht unberührt. Danach zählt die Zahl neben dem Namen nur noch neue Videos. „Alle als ungesehen markieren“ (neu in 1.4) macht im Abo das Gegenteil. 10 Minuten lang lässt sich beides zurücknehmen, solange Home Assistant nicht neu startet.</li></ul>`)
       + e("reihe", "Nacheinander abspielen (neu in 1.6)", `<ul>
       <li>Der Knopf <b>„Alle … offenen nacheinander abspielen“</b> startet am Fernseher die älteste nicht gesehene Folge. Ist sie zu Ende, startet von selbst die nächste – immer nach Datum, auch wenn die Liste „Neueste zuerst“ zeigt.</li>
       <li>Im Abo läuft nur dieses, in der Übersicht laufen <b>alle Abos</b> gemischt. Angefangene Folgen gehen an der gespeicherten Stelle weiter.</li>

@@ -23,6 +23,7 @@
 - „Nacheinander“ (`_reihe`, nur im Arbeitsspeicher): `_reihe_pruefen` stellt kurz vor Schluss einen Wecker auf das Ende der Folge. Der TV wird dabei nie eingeschaltet. `Sitzung.vorher` verhindert, dass ein gleich langes voriges Video für die neue Folge gehalten wird.
 - „Vorherige/Nächste“ (`_d_wechseln`): ohne Reihe der Nachbar in der Liste des Abos (`_nachbar`), in der Reihe über `verlauf`. Die Titel der Nachbarn stehen nur in `ansicht`, nicht in `SIGNAL_STELLE`.
 - Ausschalten und Lautstärke ruft die Karte direkt bei `media_player` auf (`tv.start`, `tv.ton`).
+- `in_allen` (Haken „Mitspielen“) gilt für die Reihe über alle Abos, die große Zahl in der Übersicht und `alle_gesehen` mit `alle`.
 - Automatisch aktualisiert wird im Abstand `daten["minuten"]`, mindestens `_mindestens()` (Tageskontingent). Ohne neue Videos bleiben `_voll` und die gespeicherte Datei unberührt.
 - Eigene Listen (`daten["listen"]`) merken sich je Video Abo, Titel, Datum und Länge; der Stand kommt immer aus dem Abo (`_videos`).
 - Kanäle holen beim Aktualisieren nur neue Videos (`neue_folgen`), die ganze Liste etwa alle 1–2 Wochen (`ganz_am`) – schont das Tageskontingent.
