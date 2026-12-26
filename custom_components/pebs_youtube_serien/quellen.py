@@ -93,6 +93,15 @@ class YouTube:
         return {"art": "kanal", "kanal_id": kanal["id"], "name": kanal["snippet"].get("title") or "",
                 "playlist": kanal["contentDetails"]["relatedPlaylists"]["uploads"], "bild": _bild(kanal["snippet"])}
 
+    async def video(self, kennung: str) -> tuple[dict[str, Any], str]:
+        """Ein einzelnes Video als Folge und der Name seines Kanals."""
+        eintraege = (await self._holen("videos", part="snippet,contentDetails", id=kennung, hl="de")).get("items") or []
+        if not eintraege:
+            raise QuellenFehler("Dieses Video gibt es nicht (mehr) oder es ist privat.")
+        if (folge := logik.folge_aus(eintraege[0], set())) is None:
+            raise QuellenFehler("Dieses Video lässt sich noch nicht abspielen (Livestream oder Premiere).")
+        return folge, str((eintraege[0].get("snippet") or {}).get("channelTitle") or "")
+
     async def _liste(self, playlist: str, bekannt: set[str] | None = None) -> list[str]:
         """Video-Kennungen der Liste. Mit ``bekannt`` nur bis zur ersten Seite, auf der ein bekanntes Video steht."""
         ids: list[str] = []

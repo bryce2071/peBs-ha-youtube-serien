@@ -51,6 +51,16 @@
         "naechste": "Nächste Folge",
         "vorherige": "Vorherige Folge"
       }
+    },
+    "schlange": {
+      "options": {
+        "naechste": "Als Nächstes",
+        "ende": "Ans Ende",
+        "verschieben": "Verschieben",
+        "entfernen": "Herausnehmen",
+        "zurueck": "Zurückholen",
+        "leeren": "Leeren"
+      }
     }
   },
   "services": {
@@ -309,6 +319,18 @@
         "aktion": {
           "name": "Aktion",
           "description": "Starten, zur nächsten Folge springen oder nach der laufenden Folge aufhören."
+        },
+        "schlange": {
+          "name": "Warteschlange",
+          "description": "Statt der Abos die eigene Warteschlange abspielen."
+        },
+        "folge": {
+          "name": "Zuerst",
+          "description": "Nur für die Warteschlange: Kennung des Videos, das zuerst läuft."
+        },
+        "von_vorn": {
+          "name": "Von vorn",
+          "description": "Das erste Video nicht an der gespeicherten Stelle fortsetzen."
         }
       }
     },
@@ -319,6 +341,32 @@
         "richtung": {
           "name": "Richtung",
           "description": "Nächste oder vorherige Folge."
+        }
+      }
+    },
+    "warteschlange": {
+      "name": "Warteschlange ändern",
+      "description": "Reiht Videos ein, verschiebt sie, nimmt sie heraus oder holt sie zurück.",
+      "fields": {
+        "aktion": {
+          "name": "Aktion",
+          "description": "Was mit den Videos geschehen soll. Leer: ans Ende einreihen."
+        },
+        "folgen": {
+          "name": "Videos",
+          "description": "Kennungen der YouTube-Videos."
+        },
+        "serie": {
+          "name": "Abo",
+          "description": "Kennung oder Name. Leer: in allen Abos suchen."
+        },
+        "link": {
+          "name": "Link",
+          "description": "Link zu einem YouTube-Video, auch ohne Abo."
+        },
+        "platz": {
+          "name": "Platz",
+          "description": "Neuer Platz beim Verschieben, 1 ist ganz oben."
         }
       }
     }

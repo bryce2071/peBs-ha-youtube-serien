@@ -135,6 +135,15 @@ nacheinander:
     serie:
       selector:
         text: {}
+    schlange:
+      selector:
+        boolean: {}
+    folge:
+      selector:
+        text: {}
+    von_vorn:
+      selector:
+        boolean: {}
     aktion:
       selector:
         select:
@@ -212,3 +221,32 @@ wechseln:
           - naechste
           - vorherige
           translation_key: richtung
+warteschlange:
+  fields:
+    aktion:
+      selector:
+        select:
+          options:
+          - naechste
+          - ende
+          - verschieben
+          - entfernen
+          - zurueck
+          - leeren
+          translation_key: schlange
+    folgen:
+      selector:
+        text:
+          multiple: true
+    serie:
+      selector:
+        text: {}
+    link:
+      selector:
+        text: {}
+    platz:
+      selector:
+        number:
+          min: 1
+          max: 200
+          mode: box

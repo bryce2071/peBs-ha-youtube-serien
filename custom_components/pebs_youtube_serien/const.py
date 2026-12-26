@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_youtube_serien"
 NAME = "peBs YouTube-Serien"
-VERSION = "1.11.0"
+VERSION = "1.12.0"
 
 SPEICHER_SCHLUESSEL = f"{DOMAIN}.daten"
 SPEICHER_ZUGANG = f"{DOMAIN}.zugang"  # YouTube-Schlüssel – getrennt von den Daten, nie in der Ansicht
@@ -33,14 +33,15 @@ DIENST_LISTE_ANLEGEN = "liste_anlegen"
 DIENST_LISTE_ENTFERNEN = "liste_entfernen"
 DIENST_LISTE_VIDEOS = "liste_videos"
 DIENST_NACHEINANDER = "nacheinander"
+DIENST_SCHLANGE = "warteschlange"
 DIENST_SERIE_AENDERN = "serie_aendern"
 DIENST_SERIE_ENTFERNEN = "serie_entfernen"
 DIENST_SERIE_HINZUFUEGEN = "serie_hinzufuegen"
 DIENST_WECHSELN = "wechseln"
 DIENSTE = (DIENST_ABSPIELEN, DIENST_AKTUALISIEREN, DIENST_ALLE_GESEHEN, DIENST_EINSTELLUNGEN,
            DIENST_FOLGE_AENDERN, DIENST_LISTE_AENDERN, DIENST_LISTE_ANLEGEN, DIENST_LISTE_ENTFERNEN,
-           DIENST_LISTE_VIDEOS, DIENST_NACHEINANDER, DIENST_SERIE_AENDERN, DIENST_SERIE_ENTFERNEN, DIENST_SERIE_HINZUFUEGEN,
-           DIENST_WECHSELN)
+           DIENST_LISTE_VIDEOS, DIENST_NACHEINANDER, DIENST_SCHLANGE, DIENST_SERIE_AENDERN, DIENST_SERIE_ENTFERNEN,
+           DIENST_SERIE_HINZUFUEGEN, DIENST_WECHSELN)
 
 API_URL = "https://www.googleapis.com/youtube/v3"
 AKTUALISIEREN_MINUTEN = 720  # Vorgabe; einstellbar in der Karte
@@ -50,6 +51,9 @@ FILTER = ("offen", "alle", "gesehen")
 GANZ_NEU_TAGE = 7  # so oft (je Abo bis zu 6 Tage versetzt) wird die ganze Liste statt nur der neuen Videos geholt
 GLEICHZEITIG = 4  # so viele Abos werden gleichzeitig geholt
 RUECKGAENGIG_MINUTEN = 10
+SCHLANGE = "schlange"  # Kennung der Warteschlange bei „Nacheinander“
+SCHLANGE_HOECHSTENS = 200  # ebenso viele Einträge merkt sich „Zuletzt gesehen und entfernt“
+EINZELN = "einzeln"  # Videos der Warteschlange, die in keinem Abo stehen
 TEXTE_DATEI = f"{DOMAIN}_texte.db"  # Beschreibungen der Videos, nur für die Suche
 TEXTE_START_SEKUNDEN = 90  # Beschreibungen erst nachholen, wenn Home Assistant fertig gestartet ist
 TAKT_SEKUNDEN = 15  # so oft wird die Stelle am TV mitgeschrieben

@@ -34,10 +34,12 @@ from .const import (
     DIENST_LISTE_ENTFERNEN,
     DIENST_LISTE_VIDEOS,
     DIENST_NACHEINANDER,
+    DIENST_SCHLANGE,
     DIENST_SERIE_AENDERN,
     DIENST_SERIE_ENTFERNEN,
     DIENST_SERIE_HINZUFUEGEN,
     DIENST_WECHSELN,
+    EINZELN,
     FILTER,
     GANZ_NEU_TAGE,
     GERAET_HOECHSTENS,
@@ -45,6 +47,8 @@ from .const import (
     REIHE_ENDE_SEKUNDEN,
     REIHE_GEDULD_SEKUNDEN,
     RUECKGAENGIG_MINUTEN,
+    SCHLANGE,
+    SCHLANGE_HOECHSTENS,
     SIGNAL_NEU,
     SIGNAL_STELLE,
     SPEICHER_SCHLUESSEL,
@@ -61,6 +65,13 @@ from .texte import Beschreibungen
 
 _LOGGER = logging.getLogger(__name__)
 
+
+def _einzeln() -> dict[str, Any]:
+    """Wie ein Abo aufgebaut, steht aber nicht in der Übersicht: So laufen auch Videos ohne Abo durch dieselbe Technik."""
+    return {"id": EINZELN, "name": "Einzelne Videos", "link": "", "reihenfolge": "datum", "shorts": True, "in_allen": False,
+            "folgen": [], "stand": {}}
+
+
 LAUTSTAERKE = 4 | 1024  # MediaPlayerEntityFeature: VOLUME_SET, VOLUME_STEP
 
 
@@ -71,7 +82,7 @@ class SerienKern:
         self._store: Store[dict[str, Any]] = Store(hass, SPEICHER_VERSION, SPEICHER_SCHLUESSEL)
         self._zugang: Store[dict[str, Any]] = Store(hass, SPEICHER_VERSION, SPEICHER_ZUGANG, private=True)
         self.daten: dict[str, Any] = {"serien": [], "tv": {}, "listen": [], "minuten": AKTUALISIEREN_MINUTEN, "filter": FILTER[0],
-                                      "alle_am": ""}
+                                      "alle_am": "", "schlange": [], "schlange_weg": [], "einzeln": _einzeln()}
         self._schluessel = ""
         self._texte = Beschreibungen(hass.config.path(TEXTE_DATEI))
         self._texte_holt = False
@@ -96,7 +107,9 @@ class SerienKern:
         if isinstance(daten, dict):
             self.daten = {"serien": daten.get("serien") or [], "tv": daten.get("tv") or {},
                           "listen": daten.get("listen") or [], "minuten": daten.get("minuten", AKTUALISIEREN_MINUTEN),
-                          "filter": daten.get("filter") or FILTER[0], "alle_am": daten.get("alle_am") or ""}
+                          "filter": daten.get("filter") or FILTER[0], "alle_am": daten.get("alle_am") or "",
+                          "schlange": daten.get("schlange") or [], "schlange_weg": daten.get("schlange_weg") or [],
+                          "einzeln": daten.get("einzeln") or _einzeln()}
             for serie in self.daten["serien"]:
                 serie["reihenfolge"] = logik.reihenfolge_fuer(serie.get("art") or "", serie.get("reihenfolge") or "datum")
                 if serie["reihenfolge"].startswith("datum"):
@@ -153,6 +166,8 @@ class SerienKern:
                                  "gesehen": rueck["gesehen"],
                                  "bis": (rueck["zeit"] + timedelta(minutes=RUECKGAENGIG_MINUTEN)).isoformat()}
                 if rueck else None,
+                "schlange": {"videos": self._videos({"videos": self.daten["schlange"]}),
+                             "weg": self._videos({"videos": self.daten["schlange_weg"]})},
                 "listen": [self._liste_kurz(x) for x in self.daten["listen"]], "filter": self.daten["filter"],
                 "auto": {"minuten": self.daten["minuten"], "mindestens": self._mindestens(), "am": self._alle_am()},
                 "reihe": self._reihe_ansicht(), "offen_alle": self._offen_geraet(),
@@ -190,13 +205,14 @@ class SerienKern:
 
     def _videos(self, liste: dict[str, Any]) -> list[dict[str, Any]]:
         """Videos mit aktuellem Stand aus ihrem Abo. ``da``: Das Abo gibt es noch und es enthält das Video."""
-        serien = {s["id"]: s for s in self.daten["serien"]}
+        serien = {s["id"]: s for s in self._alle()}
         aus = []
         for v in liste["videos"]:
             serie = serien.get(v["serie"])
             folge = self._index(serie).get(v["id"]) if serie else None
             aus.append({"nr": 0, "weg": "", "gesehen": False, "stelle": 0, "geschaetzt": False, **v, **(folge or {}),
-                        "da": folge is not None, "abo": (serie or {}).get("name") or v.get("abo") or ""})
+                        "da": folge is not None,
+                        "abo": (v["serie"] != EINZELN and (serie or {}).get("name")) or v.get("abo") or ""})
         return aus
 
     def _liste_kurz(self, liste: dict[str, Any]) -> dict[str, Any]:
@@ -231,20 +247,22 @@ class SerienKern:
         ids = list(dict.fromkeys(i for x in ids if (i := str(x).strip())))
         if not ids:
             raise ServiceValidationError("Bitte mindestens ein Video angeben.")
-        serien = [self._serie(d["serie"])] if d.get("serie") else self.daten["serien"]
-        gemerkt = {v["id"]: v for x in self.daten["listen"] for v in x["videos"]}
+        serien = [self._quelle(d["serie"])] if d.get("serie") else self._alle()
+        gemerkt = {v["id"]: v for x in (*(x["videos"] for x in self.daten["listen"]), self.daten["schlange_weg"],
+                                        self.daten["schlange"]) for v in x}
         dazu = dt_util.utcnow().isoformat(timespec="seconds")
         aus = []
         for i in ids:
             for serie in serien:
                 if f := self._index(serie).get(i):
-                    aus.append({"id": i, "serie": serie["id"], "abo": serie.get("name") or "", "titel": f["titel"],
+                    abo = (gemerkt.get(i) or {}).get("abo") if serie["id"] == EINZELN else serie.get("name")
+                    aus.append({"id": i, "serie": serie["id"], "abo": abo or "", "titel": f["titel"],
                                 "datum": f["datum"], "dauer": f["dauer"], "dazu": dazu})
                     break
             else:
                 if i not in gemerkt:
                     raise ServiceValidationError("Dieses Video gibt es in keinem Abo.")
-                aus.append({**gemerkt[i], "dazu": dazu})
+                aus.append({**{k: gemerkt[i][k] for k in ("id", "serie", "abo", "titel", "datum", "dauer")}, "dazu": dazu})
         return aus
 
     @staticmethod
@@ -285,6 +303,139 @@ class SerienKern:
             anzahl = self._dazulegen(liste, videos)
         self._speichern(bald=True)
         return {"liste": liste["id"], "anzahl": anzahl}
+
+    # ------------------------------------------------------------ Warteschlange
+
+    def _schlange_aktuell(self) -> str:
+        """Video der Warteschlange, das gerade am Fernseher dran ist."""
+        return self._reihe["aktuell"][1] if self._reihe and self._reihe["serie"] == SCHLANGE else ""
+
+    def _schlange_weg(self, ids: set[str], grund: str) -> int:
+        """Aus der Warteschlange nehmen. Jeder Eintrag lässt sich mit ``zurueck`` wieder an seinen Platz holen."""
+        am = dt_util.utcnow().isoformat()
+        weg = [{**v, "platz": n, "grund": grund, "weg_am": am} for n, v in enumerate(self.daten["schlange"]) if v["id"] in ids]
+        if weg:
+            self.daten["schlange"] = [v for v in self.daten["schlange"] if v["id"] not in ids]
+            alt = [v for v in self.daten["schlange_weg"] if v["id"] not in ids]
+            self.daten["schlange_weg"] = [*weg, *alt][:SCHLANGE_HOECHSTENS]
+            self._einzeln_putzen()
+        return len(weg)
+
+    def _einzeln_putzen(self) -> None:
+        """Videos ohne Abo nur behalten, solange sie noch irgendwo stehen."""
+        einzeln = self.daten["einzeln"]
+        noch = {v["id"] for x in (self.daten["schlange"], self.daten["schlange_weg"], *(x["videos"] for x in self.daten["listen"]))
+                for v in x} | {self._schlange_aktuell(), self._sitzung.folge if self._sitzung else ""}
+        folgen = [f for f in einzeln["folgen"] if f["id"] in noch]
+        if len(folgen) != len(einzeln["folgen"]):
+            einzeln["folgen"] = folgen
+            einzeln["stand"] = {k: v for k, v in einzeln["stand"].items() if k in noch}
+            self._voll.pop(EINZELN, None)
+
+    async def _schlange_links(self, links: Any) -> list[dict[str, Any]]:
+        """Videos aus YouTube-Links. Steht eines in keinem Abo, kommen Titel und Länge von YouTube."""
+        ids = []
+        for link in str(links).split():
+            if not (i := logik.video_aus(link)):
+                raise ServiceValidationError("Das ist kein Link zu einem YouTube-Video.")
+            ids.append(i)
+        neu: dict[str, str] = {}
+        for i in dict.fromkeys(ids):
+            if any(i in self._index(s) for s in self._alle()):
+                continue
+            if not self._schluessel:
+                raise ServiceValidationError("Es fehlt noch der YouTube-Schlüssel (Einstellungen der Karte).")
+            try:
+                folge, neu[i] = await YouTube(self.hass, self._schluessel).video(i)
+            except QuellenFehler as err:
+                raise HomeAssistantError(str(err)) from err
+            if not any(f["id"] == i for f in self.daten["einzeln"]["folgen"]):  # inzwischen schon dazugekommen?
+                self.daten["einzeln"]["folgen"].append(folge)
+                self._voll.pop(EINZELN, None)
+        return [{**v, "abo": neu.get(v["id"]) or v["abo"]} for v in self._videos_finden({"folgen": ids})]
+
+    async def _d_schlange(self, d: dict[str, Any]) -> dict[str, Any]:
+        """Eigene Warteschlange: bleibt gespeichert, bis ein Video gesehen oder von Hand herausgenommen ist."""
+        aktion = d.get("aktion") or "ende"
+        if aktion not in ("naechste", "ende", "verschieben", "entfernen", "zurueck", "leeren"):
+            raise ServiceValidationError("Aktion: naechste, ende, verschieben, entfernen, zurueck oder leeren.")
+        if aktion == "leeren":
+            anzahl = self._schlange_weg({v["id"] for v in self.daten["schlange"]}, "entfernt")
+        elif aktion in ("naechste", "ende"):
+            anzahl = self._schlange_dazu(await self._schlange_links(d["link"]) if d.get("link") else self._videos_finden(d),
+                                         vorn=aktion == "naechste")
+        else:
+            ids = d.get("folgen") or []
+            ids = [i for x in (ids.split(",") if isinstance(ids, str) else ids) if (i := str(x).strip())]
+            if not ids:
+                raise ServiceValidationError("Bitte mindestens ein Video angeben.")
+            if aktion == "entfernen":
+                anzahl = self._schlange_weg(set(ids), "entfernt")
+            elif aktion == "zurueck":
+                anzahl = self._schlange_zurueck(set(ids))
+            else:
+                anzahl = self._schlange_verschieben(ids[0], d.get("platz"))
+        self._speichern(bald=True)
+        return {"anzahl": anzahl, "gesamt": len(self.daten["schlange"])}
+
+    def _schlange_dazu(self, videos: list[dict[str, Any]], *, vorn: bool) -> int:
+        ids = {v["id"] for v in videos}
+        aktuell = self._schlange_aktuell()
+        rest = [v for v in self.daten["schlange"] if v["id"] not in ids]
+        if len(rest) + len(videos) > SCHLANGE_HOECHSTENS:
+            self._einzeln_putzen()
+            raise ServiceValidationError(f"In die Warteschlange passen höchstens {SCHLANGE_HOECHSTENS} Videos.")
+        # „Als Nächstes“ heißt: nach dem Video, das gerade läuft
+        ab = (1 if rest and rest[0]["id"] == aktuell else 0) if vorn else len(rest)
+        self.daten["schlange"] = [*rest[:ab], *videos, *rest[ab:]]
+        self.daten["schlange_weg"] = [v for v in self.daten["schlange_weg"] if v["id"] not in ids]
+        self._schlange_wieder_dran(ids)
+        return len(videos)
+
+    def _schlange_wieder_dran(self, ids: set[str]) -> None:
+        """Eben übersprungene Videos kommen in der laufenden Reihe noch einmal, wenn man sie neu einreiht."""
+        if self._reihe and self._reihe["serie"] == SCHLANGE:
+            self._reihe["gespielt"] -= ids - {self._schlange_aktuell()}
+
+    def _schlange_zurueck(self, ids: set[str]) -> int:
+        zurueck = sorted((v for v in self.daten["schlange_weg"] if v["id"] in ids), key=lambda v: v["platz"])
+        if len(self.daten["schlange"]) + len(zurueck) > SCHLANGE_HOECHSTENS:
+            raise ServiceValidationError(f"In die Warteschlange passen höchstens {SCHLANGE_HOECHSTENS} Videos.")
+        for v in zurueck:
+            self.daten["schlange"].insert(v["platz"], {k: w for k, w in v.items() if k not in ("platz", "grund", "weg_am")})
+        self.daten["schlange_weg"] = [v for v in self.daten["schlange_weg"] if v["id"] not in ids]
+        if self._reihe and self._reihe["serie"] == SCHLANGE:
+            self._reihe["gespielt"] -= ids
+        return len(zurueck)
+
+    def _schlange_verschieben(self, kennung: str, platz: Any) -> int:
+        schlange = self.daten["schlange"]
+        video = next((v for v in schlange if v["id"] == kennung), None)
+        if video is None:
+            raise ServiceValidationError("Dieses Video steht nicht mehr in der Warteschlange.")
+        try:
+            platz = int(platz)
+        except (TypeError, ValueError):
+            raise ServiceValidationError("Bitte den neuen Platz als Zahl angeben, 1 ist ganz oben.") from None
+        schlange.remove(video)
+        schlange.insert(max(0, platz - 1), video)
+        self._schlange_wieder_dran({kennung})
+        return 1
+
+    def _schlange_umziehen(self, serie: dict[str, Any]) -> None:
+        """Das Abo wird entfernt: seine Videos bleiben mit ihrem Stand in der Warteschlange und am Fernseher startbar."""
+        einzeln = self.daten["einzeln"]
+        for v in (*self.daten["schlange"], *self.daten["schlange_weg"]):
+            if v["serie"] != serie["id"]:
+                continue
+            if (folge := next((f for f in serie.get("folgen") or [] if f["id"] == v["id"]), None)) is None:
+                continue
+            v.update(serie=EINZELN, abo=serie.get("name") or v["abo"])
+            if not any(f["id"] == v["id"] for f in einzeln["folgen"]):
+                einzeln["folgen"].append(folge)
+                if stand := (serie.get("stand") or {}).get(v["id"]):
+                    einzeln["stand"][v["id"]] = dict(stand)
+        self._voll.pop(EINZELN, None)
 
     # ------------------------------------------------------------ Fernseher
 
@@ -410,7 +561,7 @@ class SerienKern:
             return titel != s.titel
         if titel == s.vorher:
             return True
-        serie = next((x for x in self.daten["serien"] if x["id"] == s.serie), None)
+        serie = next((x for x in self._alle() if x["id"] == s.serie), None)
         gleiche = [f["id"] for f in (serie or {}).get("folgen") or []
                    if titel in (logik.norm(f["titel"]), logik.norm(f["original"]))]
         return bool(gleiche) and s.folge not in gleiche
@@ -422,11 +573,11 @@ class SerienKern:
             f = self._folge(sid, fid)
             neu = logik.Sitzung(sid, fid, f["dauer"], beginn=jetzt, vorher=self._reihe["vorher"]) if f else None
             if f and neu and logik.passt(f, tv, gestartet=True) and not self._andere_folge(neu, tv):
-                stand = (self._serie(sid).get("stand") or {}).get(fid) or {}
+                stand = (self._quelle(sid).get("stand") or {}).get(fid) or {}
                 neu.ziel, neu.fertig = float(stand.get("stelle") or 0), bool(stand.get("gesehen"))
                 self._sitzung = neu
                 return neu
-        for serie in self.daten["serien"]:
+        for serie in self._alle():
             for f in serie.get("folgen") or []:
                 if logik.passt(f, tv):
                     stand = (serie.get("stand") or {}).get(f["id"]) or {}
@@ -451,7 +602,13 @@ class SerienKern:
         return [s for s in self.daten["serien"] if (s["id"] == kennung if kennung else s.get("in_allen", True))]
 
     def _reihe_offen(self, r: dict[str, Any]) -> list[tuple[dict[str, Any], dict[str, Any]]]:
-        """Was noch kommt, das älteste zuerst. Neue Videos, die unterwegs dazukommen, sind dabei."""
+        """Was noch kommt, das älteste zuerst. Neue Videos, die unterwegs dazukommen, sind dabei.
+
+        In der Warteschlange gilt deren Reihenfolge, auch für schon einmal Gesehenes."""
+        if r["serie"] == SCHLANGE:
+            serien = {s["id"]: s for s in self._alle()}
+            return [({**serien[v["serie"]], "name": v["abo"]}, v) for v in self._videos({"videos": self.daten["schlange"]})
+                    if v["da"] and v["id"] not in r["gespielt"]]
         offen = [x for x in self._offene(self._reihe_serien(r["serie"])) if x[1]["id"] not in r["gespielt"]]
         return sorted(offen, key=lambda x: (x[1]["datum"], x[1]["id"]))
 
@@ -466,8 +623,9 @@ class SerienKern:
         if not r:
             return None
         offen = self._reihe_offen(r)
-        name = next((s.get("name") or "" for s in self.daten["serien"] if s["id"] == r["serie"]), "")
-        return {"serie": r["serie"], "name": name, "startet": r["startet"], "offen": len(offen),
+        name = "Warteschlange" if r["serie"] == SCHLANGE else next(
+            (s.get("name") or "" for s in self.daten["serien"] if s["id"] == r["serie"]), "")
+        return {"serie": r["serie"], "name": name, "aktuell": r["aktuell"][1], "startet": r["startet"], "offen": len(offen),
                 "rest": sum(max(0, f["dauer"] - f["stelle"]) for _, f in offen),
                 "naechste": {"titel": offen[0][1]["titel"], "abo": offen[0][0].get("name") or ""} if offen else None,
                 "vorherige": len(r["verlauf"]) > 1}
@@ -542,9 +700,10 @@ class SerienKern:
         except HomeAssistantError as err:
             _LOGGER.warning("Die nächste Folge lässt sich nicht starten: %s", err)
 
-    async def _reihe_weiter(self, r: dict[str, Any], *, einschalten: bool = True,
-                            zurueck: bool = False) -> dict[str, Any] | None:
-        """Älteste offene Folge starten, mit ``zurueck`` die davor gespielte. None: nichts mehr offen (oder inzwischen beendet)."""
+    async def _reihe_weiter(self, r: dict[str, Any], *, einschalten: bool = True, zurueck: bool = False,
+                            wahl: tuple[str, str] | None = None, von_vorn: bool = False) -> dict[str, Any] | None:
+        """Älteste offene Folge starten, mit ``zurueck`` die davor gespielte, mit ``wahl`` (Abo, Folge) genau diese.
+        None: nichts mehr offen (oder inzwischen beendet)."""
         self._wecker_aus()
         r["startet"] = True
         try:
@@ -554,7 +713,12 @@ class SerienKern:
                     sid, fid = r["verlauf"].pop()
                     if (folge := self._folge(sid, fid)) is None:
                         raise ServiceValidationError("Die vorherige Folge gibt es nicht mehr.")
-                    serie = self._serie(sid)
+                    serie = self._quelle(sid)
+                elif wahl:
+                    r["gespielt"].discard(r["aktuell"][1])  # die unterbrochene kommt danach wieder
+                    serie, folge = self._quelle(wahl[0]), self._folge(*wahl)
+                    if folge is None:
+                        raise ServiceValidationError("Dieses Video gibt es nicht mehr.")
                 else:
                     offen = self._reihe_offen(r) if self._reihe is r else []
                     if not offen:
@@ -564,9 +728,10 @@ class SerienKern:
                 r["verlauf"].append((serie["id"], folge["id"]))
                 r.update(aktuell=(serie["id"], folge["id"]), rest=None, lief=False, zu_ende=False)
                 s = self._sitzung
-                if s and s.erkannt and s.lief and not s.fertig and (s.serie, s.folge) == r["aktuell"]:
+                if s and s.erkannt and s.lief and not s.fertig and not von_vorn and (s.serie, s.folge) == r["aktuell"]:
                     return {"serie": serie["id"], "folge": folge["id"], "titel": folge["titel"]}  # läuft schon
-                ergebnis = await self._abspielen({"serie": serie["id"], "folge": folge["id"]}, einschalten=einschalten)
+                ergebnis = await self._abspielen({"serie": serie["id"], "folge": folge["id"], "von_vorn": von_vorn},
+                                                 einschalten=einschalten)
                 r["vorher"] = self._sitzung.vorher if self._sitzung else ""
                 return ergebnis
         except HomeAssistantError:
@@ -578,7 +743,10 @@ class SerienKern:
             async_dispatcher_send(self.hass, SIGNAL_NEU)
 
     async def _d_nacheinander(self, d: dict[str, Any]) -> dict[str, Any]:
-        """Alle offenen Folgen eines Abos (ohne Angabe: aller Abos) nacheinander, die älteste zuerst."""
+        """Alle offenen Folgen eines Abos (ohne Angabe: aller Abos) nacheinander, die älteste zuerst.
+
+        Mit ``schlange`` die Warteschlange in ihrer Reihenfolge, auf Wunsch zuerst ``folge``."""
+        wahl = None
         aktion = d.get("aktion") or "start"
         if aktion == "stopp":
             self._reihe_beenden()
@@ -586,7 +754,15 @@ class SerienKern:
         if self._start_sperre.locked():
             raise ServiceValidationError("Es wird gerade schon eine Folge gestartet.")
         if aktion == "start":
-            kennung = self._serie(d["serie"])["id"] if d.get("serie") else ""
+            if d.get("schlange"):
+                kennung = SCHLANGE
+                if d.get("folge"):
+                    video = next((v for v in self.daten["schlange"] if v["id"] == d["folge"]), None)
+                    if video is None:
+                        raise ServiceValidationError("Dieses Video steht nicht mehr in der Warteschlange.")
+                    wahl = (video["serie"], video["id"])
+            else:
+                kennung = self._serie(d["serie"])["id"] if d.get("serie") else ""
             if not self._tv()["status"]:
                 raise ServiceValidationError("Dafür muss in den Einstellungen der Karte der Fernseher auch bei Google Cast "
                                              "ausgewählt sein – nur so ist das Ende einer Folge zu erkennen.")
@@ -596,15 +772,19 @@ class SerienKern:
             raise ServiceValidationError("Aktion: start, weiter oder stopp.")
         elif not self._reihe:
             raise ServiceValidationError("Es läuft gerade nichts nacheinander.")
-        if (ergebnis := await self._reihe_weiter(self._reihe)) is None:
+        schlange = self._reihe["serie"] == SCHLANGE
+        if (ergebnis := await self._reihe_weiter(self._reihe, wahl=wahl, von_vorn=bool(d.get("von_vorn")))) is None:
             self._reihe_beenden()
-            raise ServiceValidationError("Es ist keine offene Folge mehr da.")
+            raise ServiceValidationError("In der Warteschlange ist kein Video mehr, das noch nicht dran war." if schlange
+                                         else "Es ist keine offene Folge mehr da.")
         return ergebnis
 
     # ------------------------------------------------------------ Vorherige und nächste Folge
 
     def _nachbar(self, serie_id: str, folge_id: str, richtung: int) -> dict[str, Any] | None:
         """Folge darunter (1) oder darüber (-1) in der Liste des Abos, ohne Ausgelassenes."""
+        if serie_id == EINZELN:
+            return None
         folgen = self._ansicht(self._serie(serie_id))["folgen"]
         i = next((i for i, f in enumerate(folgen) if f["id"] == folge_id), None)
         if i is None:
@@ -638,6 +818,13 @@ class SerienKern:
 
     # ------------------------------------------------------------ Serien und Stand
 
+    def _alle(self) -> list[dict[str, Any]]:
+        """Alle Abos und dahinter die Videos der Warteschlange, die in keinem Abo stehen."""
+        return [*self.daten["serien"], self.daten["einzeln"]]
+
+    def _quelle(self, kennung: Any) -> dict[str, Any]:
+        return self.daten["einzeln"] if kennung == EINZELN else self._serie(kennung)
+
     def _serie(self, kennung: Any) -> dict[str, Any]:
         serien = self.daten["serien"]
         if not kennung and serien:
@@ -648,13 +835,15 @@ class SerienKern:
         raise ServiceValidationError("Diese Serie gibt es nicht." if kennung else "Es ist noch keine Serie angelegt.")
 
     def _folge(self, serie_id: str, folge_id: str) -> dict[str, Any] | None:
-        serie = next((s for s in self.daten["serien"] if s["id"] == serie_id), None)
+        serie = next((s for s in self._alle() if s["id"] == serie_id), None)
         return next((f for f in (serie or {}).get("folgen") or [] if f["id"] == folge_id), None)
 
     def _stand_setzen(self, serie_id: str, folge_id: str, **werte: Any) -> None:
-        serie = self._serie(serie_id)
+        serie = self._quelle(serie_id)
         jetzt = dt_util.utcnow().isoformat(timespec="seconds")
         stand = serie.setdefault("stand", {}).setdefault(folge_id, {})
+        if werte.get("gesehen") and not stand.get("gesehen"):  # nur beim Wechsel: zurückgeholte bleiben auch im Abspann drin
+            self._schlange_weg({folge_id}, "gesehen")
         stand.update(werte)
         self._voll.pop(serie["id"], None)
         if "stelle" in werte or "gesehen" in werte:
@@ -823,6 +1012,7 @@ class SerienKern:
             DIENST_FOLGE_AENDERN: self._d_folge, DIENST_LISTE_AENDERN: self._d_liste_aendern,
             DIENST_LISTE_ANLEGEN: self._d_liste_anlegen, DIENST_LISTE_ENTFERNEN: self._d_liste_entfernen,
             DIENST_LISTE_VIDEOS: self._d_liste_videos, DIENST_NACHEINANDER: self._d_nacheinander,
+            DIENST_SCHLANGE: self._d_schlange,
             DIENST_SERIE_AENDERN: self._d_serie, DIENST_SERIE_ENTFERNEN: self._d_entfernen,
             DIENST_SERIE_HINZUFUEGEN: self._d_hinzufuegen, DIENST_WECHSELN: self._d_wechseln,
         }[name](d)
@@ -830,12 +1020,18 @@ class SerienKern:
     async def _d_abspielen(self, d: dict[str, Any]) -> dict[str, Any]:
         if self._start_sperre.locked():
             raise ServiceValidationError("Es wird gerade schon eine Folge gestartet.")
+        r = self._reihe
+        if r and r["serie"] == SCHLANGE:  # nur dazwischengeschoben: danach geht es mit der Warteschlange weiter
+            serie = self._quelle(d.get("serie"))
+            folge = str(d.get("folge") or self._ansicht(serie)["naechste"])
+            if self._folge(serie["id"], folge):
+                return await self._reihe_weiter(r, wahl=(serie["id"], folge), von_vorn=bool(d.get("von_vorn"))) or {}
         self._reihe_beenden()  # wer selbst eine Folge wählt, will nur diese
         async with self._start_sperre:
             return await self._abspielen(d)
 
     async def _abspielen(self, d: dict[str, Any], *, einschalten: bool = True) -> dict[str, Any]:
-        serie = self._serie(d.get("serie"))
+        serie = self._quelle(d.get("serie"))
         folge_id = d.get("folge") or self._ansicht(serie)["naechste"]
         if not folge_id:
             raise ServiceValidationError("Es ist keine offene Folge mehr da." if serie.get("folgen")
@@ -985,6 +1181,7 @@ class SerienKern:
         if not d.get("serie"):
             raise ServiceValidationError("Bitte angeben, welche Serie entfernt werden soll.")
         serie = self._serie(d["serie"])
+        self._schlange_umziehen(serie)
         self.daten["serien"].remove(serie)
         andere = {f["id"] for s in self.daten["serien"] for f in s.get("folgen") or []}
         await self.hass.async_add_executor_job(
@@ -997,7 +1194,7 @@ class SerienKern:
         return {"entfernt": serie["id"]}
 
     async def _d_folge(self, d: dict[str, Any]) -> dict[str, Any]:
-        serie = self._serie(d.get("serie"))
+        serie = self._quelle(d.get("serie"))
         folge = self._folge(serie["id"], str(d.get("folge") or ""))
         if folge is None:
             raise ServiceValidationError("Diese Folge gibt es in der Serie nicht.")

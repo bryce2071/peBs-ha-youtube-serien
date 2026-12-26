@@ -536,3 +536,113 @@ def test_lautstaerke_ueber_anderes_geraet(hass):
         assert k.ansicht["tv"]["ton"] == START
 
     lauf(ablauf())
+
+
+def test_warteschlange(hass):
+    async def ablauf():
+        async def spielt(n, stelle, titel=None):
+            tv(hass, "playing", n, stelle, titel=titel)
+            await k._takt()
+
+        async def klingeln():
+            WECKER.klingeln()
+            await asyncio.gather(*k.entry.aufgaben)
+
+        async def schlange(aktion, *nummern, **mehr):
+            return await k.async_dienst("warteschlange", {"aktion": aktion, "folgen": [vid(n) for n in nummern], **mehr})
+
+        def drin():
+            return [v["id"] for v in k.ansicht["schlange"]["videos"]]
+
+        def ids(*nummern):
+            return [vid(n) for n in nummern]
+
+        k = await bauen(hass)
+        await k.async_dienst("serie_hinzufuegen", {"link": "@test1"})
+        with pytest.raises(HomeAssistantError, match="Warteschlange"):
+            await k.async_dienst("nacheinander", {"schlange": True})
+        await schlange("ende", 10, 20)
+        await schlange("ende", 30)
+        await schlange("naechste", 40)
+        assert drin() == ids(40, 10, 20, 30)
+        await schlange("verschieben", 40, platz=3)
+        assert drin() == ids(10, 20, 40, 30)
+
+        # Läuft in genau dieser Reihenfolge, nicht nach Datum; „Als Nächstes“ kommt hinter das laufende
+        assert (await k.async_dienst("nacheinander", {"schlange": True}))["folge"] == vid(10)
+        await spielt(10, 100)
+        await schlange("naechste", 50)
+        assert drin() == ids(10, 50, 20, 40, 30)
+        assert k.ansicht["reihe"]["naechste"] == {"titel": "Folge 50", "abo": "Testkanal"}
+        await schlange("entfernen", 50)
+
+        # Aus Versehen ein anderes Video: Schlange bleibt, danach kommt das unterbrochene an seiner Stelle wieder
+        assert (await k.async_dienst("abspielen", {"folge": vid(9)}))["folge"] == vid(9)
+        await spielt(9, 5)
+        assert k._reihe and drin() == ids(10, 20, 40, 30)
+        await spielt(9, 1205)
+        await klingeln()
+        assert hass.aufrufe[-1][1]["media_content_id"].endswith(f"{vid(10)}&t=100s")
+
+        # Gesehen: fällt heraus und lässt sich an seinen Platz zurückholen
+        await spielt(10, 1205)
+        assert drin() == ids(20, 40, 30) and folge(k, 10)["gesehen"]
+        assert [(v["id"], v["grund"]) for v in k.ansicht["schlange"]["weg"]] == [(vid(10), "gesehen"), (vid(50), "entfernt")]
+        await klingeln()
+        assert hass.aufrufe[-1][1]["media_content_id"].endswith(vid(20))
+        await schlange("zurueck", 10)
+        assert drin() == ids(10, 20, 40, 30)
+
+        # Übersprungen: bleibt drin; in dieser Runde nicht noch einmal
+        await spielt(20, 50)
+        await schlange("entfernen", 10)
+        assert (await k.async_dienst("wechseln", {"richtung": "naechste"}))["folge"] == vid(40)
+        assert drin() == ids(20, 40, 30) and k.ansicht["reihe"]["naechste"]["titel"] == "Folge 30"
+
+        # Zuerst ein bestimmtes, dann von oben
+        await k.async_dienst("nacheinander", {"schlange": True, "folge": vid(30)})
+        await spielt(30, 1225)
+        await klingeln()
+        assert hass.aufrufe[-1][1]["media_content_id"].split("v=")[1].startswith(vid(20))
+        await k.async_dienst("nacheinander", {"aktion": "stopp"})
+
+        # Leeren und alles zurück; Neustart
+        await schlange("leeren")
+        assert drin() == []
+        await schlange("zurueck", 40, 20)
+        assert drin() == ids(20, 40)
+        await k.async_stop()
+        k = await bauen(hass, False)
+        assert drin() == ids(20, 40) and k.ansicht["reihe"] is None
+
+        # Abo weg: Videos bleiben mit Stand und starten weiter
+        await k.async_dienst("serie_entfernen", {"serie": k.daten["serien"][0]["id"]})
+        v = k.ansicht["schlange"]["videos"][0]
+        assert v["da"] and v["abo"] == "Testkanal" and v["stelle"] == 50 and k.ansicht["serien"] == []
+        assert (await k.async_dienst("nacheinander", {"schlange": True}))["stelle"] == 50
+
+    lauf(ablauf())
+
+
+def test_warteschlange_video_ohne_abo(hass):
+    async def ablauf():
+        k = await bauen(hass)
+        for falsch in ("https://example.org/watch?v=video___009", "https://www.youtube.com/@test1", "x"):
+            with pytest.raises(HomeAssistantError, match="kein Link"):
+                await k.async_dienst("warteschlange", {"link": falsch})
+        link = f"https://www.youtube.com/watch?v={vid(9)}&list=PLabcdefghijkl"
+        assert (await k.async_dienst("warteschlange", {"link": link}))["gesamt"] == 1
+        await k.async_dienst("warteschlange", {"aktion": "naechste", "link": f"https://youtu.be/{vid(5)}?si=abc"})
+        await k.async_dienst("warteschlange", {"aktion": "ende", "link": link})  # noch einmal: nicht doppelt
+        assert [v["id"] for v in k.ansicht["schlange"]["videos"]] == [vid(5), vid(9)] and k.ansicht["serien"] == []
+        await k.async_dienst("warteschlange", {"aktion": "entfernen", "folgen": [vid(5)]})
+        r = await k.async_dienst("nacheinander", {"schlange": True})
+        assert r["folge"] == vid(9) and k.ansicht["laeuft"] is None
+        tv(hass, "playing", 9, 300)
+        await k._takt()
+        assert k.ansicht["laeuft"]["stelle"] == 300 and k.ansicht["schlange"]["videos"][0]["stelle"] == 300
+        for name in ("serie_entfernen", "serie_aendern"):
+            with pytest.raises(HomeAssistantError, match="gibt es nicht"):
+                await k.async_dienst(name, {"serie": "einzeln"})
+
+    lauf(ablauf())

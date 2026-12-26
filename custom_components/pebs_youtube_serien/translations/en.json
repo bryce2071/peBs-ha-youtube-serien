@@ -51,6 +51,16 @@
         "naechste": "Next episode",
         "vorherige": "Previous episode"
       }
+    },
+    "schlange": {
+      "options": {
+        "naechste": "Play next",
+        "ende": "Add to end",
+        "verschieben": "Move",
+        "entfernen": "Remove",
+        "zurueck": "Restore",
+        "leeren": "Clear"
+      }
     }
   },
   "services": {
@@ -309,6 +319,18 @@
         "aktion": {
           "name": "Action",
           "description": "Start, skip to the next episode or stop after the current one."
+        },
+        "schlange": {
+          "name": "Queue",
+          "description": "Play your own queue instead of the subscriptions."
+        },
+        "folge": {
+          "name": "First",
+          "description": "Queue only: ID of the video to play first."
+        },
+        "von_vorn": {
+          "name": "From the beginning",
+          "description": "Do not resume the first video at the saved position."
         }
       }
     },
@@ -319,6 +341,32 @@
         "richtung": {
           "name": "Direction",
           "description": "Next or previous episode."
+        }
+      }
+    },
+    "warteschlange": {
+      "name": "Change queue",
+      "description": "Adds, moves, removes or restores videos in the queue.",
+      "fields": {
+        "aktion": {
+          "name": "Action",
+          "description": "What to do with the videos. Empty: add to the end."
+        },
+        "folgen": {
+          "name": "Videos",
+          "description": "IDs of the YouTube videos."
+        },
+        "serie": {
+          "name": "Subscription",
+          "description": "ID or name. Empty: search all subscriptions."
+        },
+        "link": {
+          "name": "Link",
+          "description": "Link to a YouTube video, even without a subscription."
+        },
+        "platz": {
+          "name": "Position",
+          "description": "New position when moving, 1 is the top."
         }
       }
     }

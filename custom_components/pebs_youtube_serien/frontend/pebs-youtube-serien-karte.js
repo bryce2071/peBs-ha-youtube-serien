@@ -6,7 +6,7 @@
  * Änderungen über …/abonnieren, Aktionen über die Dienste.
  * Optionen: serie (Name oder Kennung, zeigt nur diese), titel.
  */
-const VERSION = "1.11.0";
+const VERSION = "1.12.0";
 const DOMAIN = "pebs_youtube_serien";
 const HERKUNFT = "peBs YouTube-Serien";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -1457,14 +1457,16 @@ class PebsYoutubeSerienKarte extends HTMLElement {
     PebsAktualisieren.anbinden(this.shadowRoot);
     this._d = null;
     this._fehler = "";
-    this._tab = "abos"; // abos oder listen (Übersicht, mit _wahl ein Abo bzw. eine Liste) oder einstellungen
+    this._tab = "abos"; // abos oder listen (Übersicht, mit _wahl ein Abo bzw. eine Liste), schlange oder einstellungen
     this._wahl = ""; // Kennung des geöffneten Abos oder der Liste, leer: Übersicht
     this._voll = null; // geöffnetes Abo mit allen Folgen
     this._texte = null; // Treffer in den Beschreibungen: { suche, serie, treffer, fehlen }
     this._listenVoll = null; // geöffnete Liste mit ihren Videos
     this._listenSort = "dazu";
     this._auswahl = null; // Mehrfachauswahl: Set mit Video-Kennungen, null: aus
-    this._fenster = null; // Fenster „Zu Listen hinzufügen“: { serie, ids, geaendert }
+    this._fenster = null; // Fenster „Hinzufügen“: { serie, ids, geaendert, suche }
+    this._zieht = false; // in der Warteschlange wird gerade eine Zeile gezogen: so lange nichts neu zeichnen
+    this._zug = null; // Rückmeldung nach dem Ziehen: { id, text, art }
     this._aboSuche = "";
     this._aboSort = "name";
     try { const g = localStorage.getItem(`${DOMAIN}_sortierung`); if (g in ABO_SORTIERUNG) this._aboSort = g; } catch (_e) { /* ohne Speicher: A–Z */ }
@@ -1490,7 +1492,9 @@ class PebsYoutubeSerienKarte extends HTMLElement {
     this.shadowRoot.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && e.target?.localName === "input") e.target.closest(".reihe")?.querySelector("button")?.click();
     });
+    this.shadowRoot.addEventListener("pointerdown", (e) => this._ziehen(e));
     this.shadowRoot.addEventListener("input", (e) => {
+      if (e.target?.id === "listensuche" && this._fenster) { this._fenster.suche = e.target.value; this._listenFiltern(); }
       if (e.target?.id === "suche") { this._suche = e.target.value; this._anzahl = 25; this._textSuche(); this._render(); }
       if (e.target?.id === "abosuche") { this._aboSuche = e.target.value; this._render(); }
     });
@@ -1531,7 +1535,7 @@ class PebsYoutubeSerienKarte extends HTMLElement {
     this._render();
   }
 
-  _standardansicht() { if (this._filterFrei && this._tab !== "listen" && this._d?.filter in FILTER) this._filter = this._d.filter; }
+  _standardansicht() { if (this._filterFrei && ["abos", "einstellungen"].includes(this._tab) && this._d?.filter in FILTER) this._filter = this._d.filter; }
 
   /* Folgen des geöffneten Abos nur holen, wenn sich dort etwas geändert hat (Listen können sehr lang sein) */
   async _folgenLaden() {
@@ -1571,7 +1575,7 @@ class PebsYoutubeSerienKarte extends HTMLElement {
     if (!this._d) return;
     const alt = this._d.laeuft;
     this._d.laeuft = l && alt?.folge === l.folge ? { ...l, nachbarn: alt.nachbarn } : l;
-    for (const f of l ? [...(this._voll?.id === l.serie ? this._voll.folgen : []), ...(this._listenVoll?.videos || [])] : []) {
+    for (const f of l ? [...(this._voll?.id === l.serie ? this._voll.folgen : []), ...(this._listenVoll?.videos || []), ...(this._d.schlange?.videos || [])] : []) {
       if (f.id === l.folge && !f.gesehen && l.stelle >= f.stelle) { f.stelle = l.stelle; f.geschaetzt = l.geschaetzt; }
     }
     this._render();
@@ -1634,15 +1638,15 @@ class PebsYoutubeSerienKarte extends HTMLElement {
   _folgen(s) { return s && this._voll?.id === s.id ? this._voll.folgen : null; }
 
   _render() {
-    if (!this._hass) return;
+    if (!this._hass || this._zieht) return;
     if (this._mk.halten(() => this._render())) return;
     const w = this.shadowRoot;
     if (!this._gebaut) {
-      w.innerHTML = `<style>${this._css()}</style><ha-card><div id="kopf"></div><div id="auto"></div><div id="laeuft"></div><div id="reihe"></div><div id="opt"></div><div id="weiter"></div><div id="leiste"></div><div id="zurueck"></div><div id="inhalt"></div><div id="auswahl"></div><div id="erkl"></div></ha-card><dialog id="fenster" aria-label="Zu Listen hinzufügen"></dialog>`;
+      w.innerHTML = `<style>${this._css()}</style><ha-card><div id="kopf"></div><div id="auto"></div><div id="laeuft"></div><div id="reihe"></div><div id="opt"></div><div id="weiter"></div><div id="leiste"></div><div id="zurueck"></div><div id="inhalt"></div><div id="auswahl"></div><div id="erkl"></div></ha-card><dialog id="fenster" aria-label="Hinzufügen"></dialog>`;
       this._gebaut = true;
       this._teile = {};
     }
-    const listen = this._tab === "listen", l = this._listeOffen();
+    const listen = this._tab === "listen", l = this._listeOffen(), schlange = this._tab === "schlange";
     const da = !!this._d, abos = this._tab === "abos", s = abos ? this._serie() : null, folgen = this._folgen(s);
     const uebersicht = da && abos && !s && this._serien().length > 0;
     this._setzen("kopf", this._kopf(s, l));
@@ -1650,11 +1654,11 @@ class PebsYoutubeSerienKarte extends HTMLElement {
     this._setzen("laeuft", da ? this._laeuft() : "");
     this._setzen("reihe", da ? this._reihe(s, uebersicht) : "");
     this._setzen("opt", s && this._aboOpt ? this._aboEinstellungen(s) : l && this._aboOpt ? this._listenEinstellungen(l) : "");
-    this._setzen("weiter", s && folgen ? this._weiter(s, folgen) : "");
-    this._setzen("leiste", s ? (folgen?.length ? this._leiste(s, folgen) : "") : uebersicht ? this._aboLeiste() : l ? this._listenLeiste(l) : "");
+    this._setzen("weiter", s && folgen ? this._weiter(s, folgen) : da && schlange ? this._schlangeStart() : "");
+    this._setzen("leiste", s ? (folgen?.length ? this._leiste(s, folgen) : "") : uebersicht ? this._aboLeiste() : l ? this._listenLeiste(l) : da && schlange ? this._schlangeLink() : "");
     this._setzen("zurueck", da && abos ? this._zurueck(s) : "");
     this._setzen("inhalt", this._fehler && !da ? this._hinweis("fehler", "mdi:alert-circle-outline", `<b>${HERKUNFT} antwortet nicht.</b><br>${esc(this._fehler)}`)
-      : !da ? `<p class="leise">Wird geladen …</p>` : listen ? (l ? this._listenVideos(l) : this._listenUebersicht()) : !abos ? this._einstellungen() : s ? this._liste(s, folgen) : this._abos());
+      : !da ? `<p class="leise">Wird geladen …</p>` : listen ? (l ? this._listenVideos(l) : this._listenUebersicht()) : schlange ? this._schlange() : !abos ? this._einstellungen() : s ? this._liste(s, folgen) : this._abos());
     this._setzen("auswahl", s && this._auswahl ? this._auswahlLeiste() : "");
     this._setzen("erkl", da ? this._erklaerungen() : "");
     const fenster = w.getElementById("fenster");
@@ -1679,7 +1683,7 @@ class PebsYoutubeSerienKarte extends HTMLElement {
   /* Bereich nur neu setzen, wenn sich sein HTML geändert hat und niemand gerade darin tippt */
   _setzen(id, html) {
     const el = this.shadowRoot.getElementById(id);
-    if (!el || this._teile[id] === html) return;
+    if (this._zieht || !el || this._teile[id] === html) return;
     const aktiv = this.shadowRoot.activeElement;
     if (aktiv && el.contains(aktiv) && /^(INPUT|TEXTAREA|SELECT)$/.test(aktiv.tagName)) return;
     // Angefangene Eingaben überstehen das Neuzeichnen
@@ -1711,7 +1715,7 @@ class PebsYoutubeSerienKarte extends HTMLElement {
     }
     return `<div class="kopf"><div class="titel"><ha-icon icon="mdi:television-play"></ha-icon><span>${esc(this._config?.titel || HERKUNFT)}</span></div>
       <div class="knoepfe">${abos ? `${d?.schluessel && this._serien().length ? akt("", d.holt, "Alle Abos aktualisieren") : ""}${zahnrad("tab", "Einstellungen")}`
-        : `<button type="button" class="knopf flach klein" data-aktion="tab"><ha-icon icon="mdi:arrow-left"></ha-icon><span>${nurEins ? "Folgen" : "Zurück"}</span></button>`}</div></div>${abos && d ? `<div class="bereiche" role="tablist">${[["abos", "mdi:youtube-subscription", "Abos", d.serien.length], ["listen", "mdi:playlist-play", "Meine Listen", d.listen.length]].map(([id, icon, text, n]) => `<button type="button" role="tab" class="${this._tab === id ? "an" : ""}" aria-selected="${this._tab === id}" data-aktion="bereich" data-wert="${id}"><ha-icon icon="${icon}"></ha-icon><span>${text} (${zahl(n)})</span></button>`).join("")}</div>` : ""}`;
+        : `<button type="button" class="knopf flach klein" data-aktion="tab"><ha-icon icon="mdi:arrow-left"></ha-icon><span>${nurEins ? "Folgen" : "Zurück"}</span></button>`}</div></div>${abos && d ? `<div class="bereiche" role="tablist">${[["abos", "mdi:youtube-subscription", "Abos", d.serien.length], ["schlange", "mdi:playlist-play", "Warteschlange", d.schlange?.videos.length || 0], ["listen", "mdi:playlist-star", "Meine Listen", d.listen.length]].map(([id, icon, text, n]) => `<button type="button" role="tab" class="${this._tab === id ? "an" : ""}" aria-selected="${this._tab === id}" data-aktion="bereich" data-wert="${id}"><ha-icon icon="${icon}"></ha-icon><span>${text} (${zahl(n)})</span></button>`).join("")}</div>` : ""}`;
   }
 
   // ------------------------------------------------------------ Aktualisieren, nacheinander abspielen
@@ -1736,7 +1740,7 @@ class PebsYoutubeSerienKarte extends HTMLElement {
     const r = this._d.reihe;
     if (r) {
       const n = r.naechste;
-      return `<div class="laeuft"><ha-icon icon="mdi:playlist-play"></ha-icon><div><small>Nacheinander: ${r.serie ? esc(r.name) : "alle Abos"}</small><b>${r.startet ? "Nächste Folge startet …" : n ? `Danach: ${esc(n.titel)}` : "Das ist die letzte Folge"}</b>${n ? `<small>${r.serie ? "" : `${esc(n.abo)} · `}noch ${zahl(r.offen)} ${r.offen === 1 ? "Folge" : "Folgen"}, ${spanne(r.rest)}</small>` : ""}</div>
+      return `<div class="laeuft"><ha-icon icon="mdi:playlist-play"></ha-icon><div><small>${r.serie === "schlange" ? "Warteschlange läuft" : `Nacheinander: ${r.serie ? esc(r.name) : "alle Abos"}`}</small><b>${r.startet ? "Nächste Folge startet …" : n ? `Danach: ${esc(n.titel)}` : r.serie === "schlange" ? "Das ist das letzte Video" : "Das ist die letzte Folge"}</b>${n ? `<small>${r.serie && r.serie !== "schlange" ? "" : `${esc(n.abo)} · `}noch ${zahl(r.offen)} ${r.serie === "schlange" ? (r.offen === 1 ? "Video" : "Videos") : r.offen === 1 ? "Folge" : "Folgen"}, ${spanne(r.rest)}</small>` : ""}</div>
         <div class="knoepfe">${n && !this._d.laeuft ? `<button type="button" class="knopf flach klein" data-aktion="reihe" data-wert="weiter"><ha-icon icon="mdi:skip-next"></ha-icon><span>Nächste</span></button>` : ""}<button type="button" class="knopf flach klein" data-aktion="reihe" data-wert="stopp"><ha-icon icon="mdi:stop"></ha-icon><span>Beenden</span></button></div></div>`;
     }
     const wer = s ? [s] : alle ? this._d.serien.filter((x) => x.in_allen) : [];
@@ -1836,6 +1840,113 @@ class PebsYoutubeSerienKarte extends HTMLElement {
       <ha-icon icon="${s.holt ? "mdi:refresh" : "mdi:chevron-right"}"${s.holt ? ` class="dreht"` : ""}></ha-icon></button>`;
   }
 
+  // ------------------------------------------------------------ Warteschlange
+
+  _schlangeStart() {
+    const alle = this._d.schlange?.videos || [], am = alle.filter((f) => f.da), r = this._d.reihe;
+    if (!alle.length || r?.serie === "schlange") return "";
+    const rest = alle.reduce((n, f) => n + Math.max(0, f.dauer - (f.gesehen ? 0 : f.stelle)), 0);
+    return `<div class="reihe-start"><b>${alle.length === 1 ? "1 Video" : `${zahl(alle.length)} Videos`} in der Warteschlange</b><small>Zusammen ${spanne(rest)}${alle.length > GERAET_HOECHSTENS ? ` · auf diesem Gerät die ersten ${GERAET_HOECHSTENS}` : ""}</small>
+      <div class="knoepfe">${am.length ? `<button type="button" class="knopf" data-pebs-ak data-aktion="s-start"><ha-icon icon="mdi:television-play"></ha-icon><span>Am Fernseher</span></button>` : ""}<a class="knopf flach" href="${esc(ytReihe(alle))}" target="_blank" rel="noopener"><ha-icon icon="mdi:cellphone-play"></ha-icon><span>Auf diesem Gerät</span></a></div></div>`;
+  }
+
+  _schlangeLink() {
+    return `<div class="reihe"><input type="text" inputmode="url" data-feld="s-link" data-start="" placeholder="YouTube-Link einfügen" aria-label="YouTube-Link"><button type="button" class="knopf klein" data-aktion="s-link" data-wert="ende">Ans Ende</button><button type="button" class="knopf flach klein" data-aktion="s-link" data-wert="naechste">Als Nächstes</button></div>`;
+  }
+
+  _schlange() {
+    const { videos = [], weg = [] } = this._d.schlange || {};
+    const zeilen = videos.map((f, i) => this._schlangeZeile(f, i, videos.length)).join("");
+    return `${zeilen ? `<div class="folgen">${zeilen}</div><div class="knoepfe mitte"><button type="button" class="knopf flach klein" data-aktion="s-leeren"><ha-icon icon="mdi:playlist-remove"></ha-icon><span>Warteschlange leeren</span></button></div>`
+      : `<p class="leise">Noch leer. Tippe in einem Abo auf das + neben einem Video oder füge oben einen Link ein.</p>`}${this._schlangeWeg(weg)}`;
+  }
+
+  _schlangeZeile(f, i, anzahl) {
+    const auf = this._auf === f.id, dran = this._d.laeuft?.folge === f.id || (this._d.reihe?.serie === "schlange" && this._d.reihe.aktuell === f.id);
+    const zug = this._zug?.id === f.id ? `<small class="${this._zug.art === "laeuft" ? "pebs-sp-laeuft" : this._zug.art === "fehler" ? "rot" : "gut-text"}">${esc(this._zug.text)}</small>` : "";
+    return `<div class="folge sreihe${dran ? " neu" : ""}${auf ? " auf" : ""}"><div class="z-reihe"><button type="button" class="griff" data-griff="${esc(f.id)}" aria-label="Ziehen zum Verschieben" title="Ziehen zum Verschieben"><ha-icon icon="mdi:drag-horizontal-variant"></ha-icon></button><button type="button" class="zeile" data-aktion="auf" data-folge="${esc(f.id)}" aria-expanded="${auf}">
+      <span class="klein-bild"><img src="${bild(f.id)}" alt="" loading="lazy" draggable="false"><i>${zeit(f.dauer)}</i>${this._balken(f)}</span>
+      <span class="z-text"><b>${dran ? `<span class="marke">Läuft</span>` : ""}${esc(f.titel)}</b><small>${esc(f.abo)} · ${dauerText(f)}</small>${zug}</span></button>
+      <button type="button" class="plus" data-aktion="s-weg" data-folge="${esc(f.id)}" aria-label="Herausnehmen" title="Herausnehmen"><ha-icon icon="mdi:close"></ha-icon></button></div>${auf ? this._schlangeDetails(f, i, anzahl) : ""}</div>`;
+  }
+
+  _schlangeDetails(f, i, anzahl) {
+    const zu = `data-serie="${esc(f.serie)}" data-folge="${esc(f.id)}"`, weiter = f.stelle > 0 && !f.gesehen;
+    const knopf = (aktion, mehr, icon, text, aus) => `<button type="button" class="knopf flach klein" data-aktion="${aktion}" ${zu} ${mehr}${aus ? " disabled" : ""}><ha-icon icon="${icon}"></ha-icon><span>${text}</span></button>`;
+    return `<div class="details">${f.da ? "" : `<p class="leise">Das Video ist bei YouTube oder im Abo nicht mehr da. Am Fernseher wird es übersprungen.</p>`}<div class="knoepfe">${f.da ? `<button type="button" class="knopf" data-pebs-ak data-aktion="s-start" ${zu}><ha-icon icon="mdi:television-play"></ha-icon><span>${weiter ? `Weiter ab ${f.geschaetzt ? "ca. " : ""}${zeit(f.stelle)}` : "Jetzt am Fernseher"}</span></button>${weiter ? `<button type="button" class="knopf flach" data-pebs-ak data-aktion="s-start" data-vorn="1" ${zu}><ha-icon icon="mdi:skip-backward"></ha-icon><span>Von vorn</span></button>` : ""}` : ""}
+      <a class="knopf flach" href="${esc(ytLink(f, f.gesehen))}" target="_blank" rel="noopener"><ha-icon icon="mdi:cellphone-play"></ha-icon><span>Auf diesem Gerät</span></a></div>
+      <div class="knoepfe">${knopf("s-platz", `data-platz="1" data-wert="oben"`, "mdi:arrow-collapse-up", "Ganz nach oben", !i)}${knopf("s-platz", `data-platz="${i}" data-wert="hoch"`, "mdi:arrow-up", "Nach oben", !i)}${knopf("s-platz", `data-platz="${i + 2}" data-wert="runter"`, "mdi:arrow-down", "Nach unten", i === anzahl - 1)}${knopf("s-platz", `data-platz="${anzahl}" data-wert="ende"`, "mdi:arrow-collapse-down", "Ans Ende", i === anzahl - 1)}</div>
+      <div class="knoepfe">${f.da && !f.gesehen ? knopf("folge", `data-feld-name="gesehen" data-wert="1"`, "mdi:check", "Gesehen") : ""}${this._d.serien.some((s) => s.id === f.serie) ? knopf("serie", "", "mdi:youtube-subscription", "Zum Abo") : ""}</div></div>`;
+  }
+
+  /* Papierkorb: Gesehenes und Herausgenommenes, das Neueste oben */
+  _schlangeWeg(weg) {
+    if (!weg.length) return "";
+    const schub = weg.filter((f) => f.weg_am === weg[0].weg_am);
+    const wann = (iso) => new Date(iso).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+    return `<details class="erkl" data-offen="s-weg"${this._offen.has("s-weg") ? " open" : ""}><summary><ha-icon icon="mdi:history"></ha-icon><span>Zuletzt gesehen und entfernt (${zahl(weg.length)})</span></summary><div>
+      ${schub.length > 1 ? `<div class="knoepfe"><button type="button" class="knopf flach klein" data-aktion="s-zurueck" data-alle="1"><ha-icon icon="mdi:undo"></ha-icon><span>Die letzten ${zahl(schub.length)} zurückholen</span></button></div>` : ""}
+      ${weg.map((f) => `<div class="folge weg-zeile"><span class="klein-bild"><img src="${bild(f.id)}" alt="" loading="lazy"></span><span class="z-text"><b>${esc(f.titel)}</b><small>${esc(f.abo)} · ${f.grund === "gesehen" ? "gesehen" : "entfernt"} ${wann(f.weg_am)}</small></span><button type="button" class="knopf flach klein" data-aktion="s-zurueck" data-folge="${esc(f.id)}">Zurückholen</button></div>`).join("")}</div></details>`;
+  }
+
+  /* Zeile am Griff verschieben. Gespeichert wird erst beim Loslassen. */
+  _ziehen(e) {
+    const griff = e.composedPath().find((x) => x instanceof HTMLElement && x.classList.contains("griff"));
+    if (!griff || e.button || this._zieht) return;
+    const zeile = griff.closest(".sreihe"), alle = [...this.shadowRoot.querySelectorAll(".sreihe")], von = alle.indexOf(zeile);
+    const box = PebsPosition.rollbar(this), roll = box.scrollTop, kopf = PebsPosition.kopf(this), start = e.clientY;
+    const masse = alle.map((z) => { const r = z.getBoundingClientRect(); return { mitte: r.top + r.height / 2, hoehe: r.height }; });
+    let y = start, nach = von, bildNr = 0;
+    this._zieht = true;
+    zeile.classList.add("zieht");
+    try { griff.setPointerCapture(e.pointerId); } catch (_e) { /* ohne: Ereignisse kommen trotzdem, solange der Finger auf dem Griff ist */ }
+    const legen = () => {
+      const dy = y - start + box.scrollTop - roll, mitte = masse[von].mitte + dy, halb = masse[von].hoehe / 2;
+      // Vorbei ist eine Zeile, sobald die gezogene ihre Mitte überdeckt
+      nach = masse.filter((m, i) => i !== von && m.mitte < mitte + (i > von ? halb : -halb)).length;
+      alle.forEach((z, i) => { z.style.transform = i === von ? `translateY(${dy}px)` : i > von && i <= nach ? `translateY(${-masse[von].hoehe}px)` : i < von && i >= nach ? `translateY(${masse[von].hoehe}px)` : ""; });
+    };
+    const rollen = () => { // am Rand des Bildschirms weiterrollen
+      const unten = window.innerHeight - 70, oben = kopf + 50;
+      const weit = y > unten ? Math.min(14, (y - unten) / 4) : y < oben ? -Math.min(14, (oben - y) / 4) : 0;
+      if (weit && Math.abs(y - start) > 8) { box.scrollTop += weit; legen(); }
+      bildNr = requestAnimationFrame(rollen);
+    };
+    bildNr = requestAnimationFrame(rollen);
+    const bewegt = (ev) => { if (ev.pointerId === e.pointerId) { y = ev.clientY; legen(); } };
+    const ende = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
+      cancelAnimationFrame(bildNr);
+      griff.removeEventListener("pointermove", bewegt);
+      for (const art of ["pointerup", "pointercancel", "lostpointercapture"]) griff.removeEventListener(art, ende);
+      for (const z of alle) z.style.transform = "";
+      zeile.classList.remove("zieht");
+      this._zieht = false;
+      const halt = PebsPosition.gebunden.get(this.shadowRoot);
+      if (halt) { halt.loslassen(); halt.frei = Date.now() + 1500; } // die Zeile bleibt dort, wo man sie abgelegt hat
+      if (ev.type === "pointerup" && nach !== von) this._ablegen(griff.dataset.griff, nach);
+      else this._render();
+    };
+    griff.addEventListener("pointermove", bewegt);
+    for (const art of ["pointerup", "pointercancel", "lostpointercapture"]) griff.addEventListener(art, ende);
+  }
+
+  async _ablegen(id, nach) {
+    const videos = this._d.schlange.videos, i = videos.findIndex((f) => f.id === id);
+    if (i >= 0) videos.splice(nach, 0, ...videos.splice(i, 1)); // sofort zeigen, dann speichern
+    const zug = (this._zug = { id, text: "Wird gespeichert …", art: "laeuft" });
+    this._render();
+    try {
+      await this._dienst("warteschlange", { aktion: "verschieben", folgen: [id], platz: nach + 1 });
+      Object.assign(zug, { text: "✓ Gespeichert", art: "ok" });
+    } catch (e) {
+      Object.assign(zug, { text: `✗ Nicht gespeichert: ${e?.message || e}`, art: "fehler" });
+      await this._laden();
+    }
+    this._render();
+    setTimeout(() => { if (this._zug === zug) { this._zug = null; this._render(); } }, zug.art === "ok" ? 2500 : 6000);
+  }
+
   // ------------------------------------------------------------ Eigene Listen
 
   _neueListe(feld, text) {
@@ -1879,6 +1990,7 @@ class PebsYoutubeSerienKarte extends HTMLElement {
     const knopf = (aktion, mehr, icon, text) => `<button type="button" class="knopf flach klein" data-aktion="${aktion}" ${zu} ${mehr}><ha-icon icon="${icon}"></ha-icon><span>${text}</span></button>`;
     return `<div class="details">${f.da ? this._startKnoepfe(s, f) : `<p class="leise">Das Video ist in keinem deiner Abos mehr. Am Fernseher lässt es sich deshalb nicht starten.</p><div class="knoepfe"><a class="knopf flach" href="${esc(ytLink(f))}" target="_blank" rel="noopener"><ha-icon icon="mdi:cellphone-play"></ha-icon><span>Auf diesem Gerät</span></a></div>`}
       <div class="knoepfe">${f.da ? knopf("folge", `data-feld-name="gesehen" data-wert="${f.gesehen ? 0 : 1}"`, f.gesehen ? "mdi:eye-off-outline" : "mdi:check", f.gesehen ? "Wieder offen" : "Gesehen") : ""}
+      ${f.da ? knopf("s-dazu", `data-wert="naechste"`, "mdi:playlist-play", "Als Nächstes") : ""}
       ${knopf("aus-liste", `data-liste="${esc(l.id)}"`, "mdi:playlist-remove", "Aus der Liste nehmen")}${f.da ? knopf("serie", "", "mdi:youtube-subscription", "Zum Abo") : ""}</div></div>`;
   }
 
@@ -1889,11 +2001,24 @@ class PebsYoutubeSerienKarte extends HTMLElement {
 
   _fensterInhalt() {
     const { ids } = this._fenster, listen = this._listen();
-    return `<div class="f-kopf"><b>${ids.length === 1 ? "Video" : `${zahl(ids.length)} Videos`} zu Listen hinzufügen</b><button type="button" class="knopf flach klein" data-aktion="fenster-zu">Fertig</button></div>
-      ${listen.length ? `<p class="leise">Antippen fügt hinzu, noch einmal antippen nimmt wieder heraus.</p><div class="f-listen">${listen.map((l) => {
+    const drin = ids.every((i) => this._d.schlange?.videos.some((v) => v.id === i));
+    const s = (wert, icon, text) => `<button type="button" class="knopf${wert === "naechste" ? "" : " flach"}" data-aktion="s-dazu" data-wert="${wert}"><ha-icon icon="${icon}"></ha-icon><span>${text}</span></button>`;
+    return `<div class="f-kopf"><b>${ids.length === 1 ? "Video" : `${zahl(ids.length)} Videos`} hinzufügen</b><button type="button" class="knopf flach klein" data-aktion="fenster-zu">Fertig</button></div>
+      <h3>Warteschlange</h3>${drin ? `<p class="leise">${ids.length === 1 ? "Steht" : "Stehen"} schon in der Warteschlange.</p>` : ""}<div class="knoepfe">${s("naechste", "mdi:playlist-play", "Als Nächstes")}${s("ende", "mdi:playlist-plus", "Ans Ende")}</div>
+      <h3>Meine Listen</h3>${listen.length ? `<input id="listensuche" class="suchfeld" type="search" placeholder="Liste suchen" aria-label="Liste suchen" value="${esc(this._fenster.suche || "")}"><p class="leise">Antippen fügt hinzu, noch einmal antippen nimmt wieder heraus.</p><div class="f-listen">${listen.map((l) => {
         const drin = ids.filter((i) => l.ids.includes(i)).length;
-        return `<button type="button" class="f-liste" data-aktion="in-liste" data-liste="${esc(l.id)}" aria-pressed="${drin === ids.length}"><ha-icon icon="${drin === ids.length ? "mdi:checkbox-marked" : drin ? "mdi:minus-box-outline" : "mdi:checkbox-blank-outline"}"></ha-icon><span>${esc(l.name)}</span></button>`;
-      }).join("")}</div>` : ""}${this._neueListe("liste-neu-fenster", "Anlegen und hinzufügen")}`;
+        return `<button type="button" class="f-liste" data-aktion="in-liste" data-liste="${esc(l.id)}"${this._listePasst(l.name) ? "" : " hidden"} aria-pressed="${drin === ids.length}"><ha-icon icon="${drin === ids.length ? "mdi:checkbox-marked" : drin ? "mdi:minus-box-outline" : "mdi:checkbox-blank-outline"}"></ha-icon><span>${esc(l.name)}</span></button>`;
+      }).join("")}</div><p class="leise keine"${listen.some((l) => this._listePasst(l.name)) ? " hidden" : ""}>Keine Liste mit diesem Namen.</p>` : ""}${this._neueListe("liste-neu-fenster", "Anlegen und hinzufügen")}`;
+  }
+
+  _listePasst(name) { return enthaelt(name, norm(this._fenster?.suche || "").split(/\s+/).filter(Boolean)); }
+
+  /* Beim Tippen nur ein- und ausblenden – neu gezeichnet würde das Suchfeld den Cursor verlieren */
+  _listenFiltern() {
+    let da = false;
+    for (const l of this.shadowRoot.querySelectorAll("#fenster .f-liste")) { l.hidden = !this._listePasst(l.textContent); da ||= !l.hidden; }
+    const keine = this.shadowRoot.querySelector("#fenster .keine");
+    if (keine) keine.hidden = da;
   }
 
   _fensterZu() {
@@ -2006,7 +2131,7 @@ class PebsYoutubeSerienKarte extends HTMLElement {
   }
 
   _zeilen(alle, zeile) {
-    const gemerkt = new Set((this._d.listen || []).flatMap((l) => l.ids));
+    const gemerkt = new Set([...(this._d.listen || []).flatMap((l) => l.ids), ...(this._d.schlange?.videos || []).map((v) => v.id)]);
     return alle.slice(0, this._anzahl).map((f) => zeile(f, gemerkt)).join("");
   }
 
@@ -2023,12 +2148,13 @@ class PebsYoutubeSerienKarte extends HTMLElement {
     return `<div class="folge${neu ? " neu" : ""}${auf ? " auf" : ""}${an ? " gewaehlt" : ""}${f.gesehen ? " fertig" : ""}"><div class="z-reihe"><button type="button" class="zeile" data-aktion="${wahl ? "waehlen" : "auf"}" data-folge="${esc(f.id)}" ${wahl ? `aria-pressed="${an}"` : `aria-expanded="${auf}"`}>
       <span class="klein-bild"><img src="${bild(f.id)}" alt="" loading="lazy"><i>${zeit(f.dauer)}</i>${this._balken(f)}</span>
       <span class="z-text"><b>${neu ? `<span class="marke">${f.stelle ? "Angefangen" : "Neu"}</span>` : ""}${f.nr && !liste ? `${f.nr}. ` : ""}${esc(f.titel)}</b><small>${liste ? `${esc(f.abo)} · ` : ""}${datum(f.datum)} · ${dauerText(f)}${f.weg && !liste ? ` · ausgelassen: ${esc(f.weg)}` : ""}</small>${fund ? `<small class="fund">Beschreibung: ${esc(fund)}</small>` : ""}</span>
-      <ha-icon icon="${icon}"></ha-icon></button>${wahl ? "" : `<button type="button" class="plus${gemerkt.has(f.id) ? " drin" : ""}" data-aktion="merken" data-serie="${esc(s.id)}" data-folge="${esc(f.id)}" aria-label="Zu Listen hinzufügen" title="Zu Listen hinzufügen"><ha-icon icon="${gemerkt.has(f.id) ? "mdi:playlist-check" : "mdi:plus"}"></ha-icon></button>`}</div>${auf ? (liste ? this._listenDetails(liste, s, f) : this._details(s, f)) : ""}</div>`;
+      <ha-icon icon="${icon}"></ha-icon></button>${wahl ? "" : `<button type="button" class="plus${gemerkt.has(f.id) ? " drin" : ""}" data-aktion="merken" data-serie="${esc(s.id)}" data-folge="${esc(f.id)}" aria-label="Zu Warteschlange oder Listen hinzufügen" title="Zu Warteschlange oder Listen hinzufügen"><ha-icon icon="${gemerkt.has(f.id) ? "mdi:playlist-check" : "mdi:plus"}"></ha-icon></button>`}</div>${auf ? (liste ? this._listenDetails(liste, s, f) : this._details(s, f)) : ""}</div>`;
   }
 
   _details(s, f) {
     const knopf = (daten, icon, text) => `<button type="button" class="knopf flach klein" data-aktion="folge" data-serie="${esc(s.id)}" data-folge="${esc(f.id)}" ${daten}><ha-icon icon="${icon}"></ha-icon><span>${text}</span></button>`;
     return `<div class="details">${this._startKnoepfe(s, f)}<div class="knoepfe">
+      <button type="button" class="knopf flach klein" data-aktion="s-dazu" data-wert="naechste" data-serie="${esc(s.id)}" data-folge="${esc(f.id)}"><ha-icon icon="mdi:playlist-play"></ha-icon><span>Als Nächstes</span></button>
       ${f.weg ? knopf(`data-feld-name="uebersprungen" data-wert="0"`, "mdi:playlist-plus", "In die Serie aufnehmen") : `${knopf(`data-feld-name="gesehen" data-wert="${f.gesehen ? 0 : 1}"`, f.gesehen ? "mdi:eye-off-outline" : "mdi:check", f.gesehen ? "Wieder offen" : "Gesehen")}
       ${f.gesehen ? "" : knopf(`data-feld-name="bis_hier_gesehen" data-wert="1"`, "mdi:check-all", s.reihenfolge === "datum_neu" ? "Diese und ältere gesehen" : "Bis hier alles gesehen")}
       ${knopf(`data-feld-name="uebersprungen" data-wert="1"`, "mdi:playlist-remove", "Auslassen")}`}
@@ -2072,6 +2198,14 @@ class PebsYoutubeSerienKarte extends HTMLElement {
       <li><b>Zahl neben dem Namen:</b> so viele Folgen hast du noch nicht gesehen. <b>Neu in 1.8:</b> groß auf farbigem Feld, die ganze Zeile ist farbig hinterlegt. Eine 0 bleibt klein und grau. Ausgelassenes, z. B. Shorts, zählt nicht mit.</li>
       <li><b>Sortieren:</b> „A–Z“ mit Buchstaben als Zwischenüberschrift (Sonderzeichen am Anfang zählen nicht), „Neuestes Video“ oder „Hinzugefügt“ (zuletzt hinzugefügte oben). Die Auswahl merkt sich dieses Gerät.</li>
       <li><b>Alle als gesehen markieren:</b> in der Übersicht für alle Abos, im Abo nur für dieses. <b>Neu in 1.10:</b> Abos, bei denen im Zahnrad „Mitspielen …“ ausgeschaltet ist, bleiben in der Übersicht unberührt. Danach zählt die Zahl neben dem Namen nur noch neue Videos. „Alle als ungesehen markieren“ (neu in 1.4) macht im Abo das Gegenteil. 10 Minuten lang lässt sich beides zurücknehmen, solange Home Assistant nicht neu startet.</li></ul>`)
+      + e("schlange", "Warteschlange (neu in 1.12)", `<ul>
+      <li>Ersetzt „Als Nächstes abspielen“ der YouTube-App. Sie liegt in Home Assistant und ist deshalb auf Handy und Tablet dieselbe. Tippst du aus Versehen ein anderes Video an, bleibt sie, wie sie ist.</li>
+      <li><b>Einreihen:</b> auf das <b>+</b> neben einem Video tippen, dann „Als Nächstes“ oder „Ans Ende“. Videos ohne Abo: in YouTube auf „Teilen“ → „Link kopieren“ und den Link oben in der Warteschlange einfügen.</li>
+      <li><b>Reihenfolge:</b> am Griff links ziehen oder das Video antippen und die Pfeile benutzen. Abgespielt wird immer genau in dieser Reihenfolge.</li>
+      <li><b>Am Fernseher</b> laufen die Videos nacheinander. Startest du hier zwischendurch ein anderes Video, geht es danach mit der Warteschlange weiter. Wählst du es am Fernseher selbst mit der Fernbedienung, tippst du danach hier wieder auf „Am Fernseher“.</li>
+      <li><b>„Nächste“</b> überspringt nur: Das Video bleibt in der Warteschlange und kommt beim nächsten Start wieder dran.</li>
+      <li><b>Auf diesem Gerät</b> öffnet die ersten ${GERAET_HOECHSTENS} als Wiedergabeliste bei YouTube. Was du dort schaust, erfährt Home Assistant nicht: Tippe danach das Video an und auf „Gesehen“.</li>
+      <li><b>Zurückholen:</b> Gesehenes und mit ✕ Entferntes steht unten unter „Zuletzt gesehen und entfernt“ und kommt von dort an seinen alten Platz zurück.</li></ul>`)
       + e("reihe", "Nacheinander abspielen (neu in 1.6)", `<ul>
       <li>Unter <b>„Alle … offenen nacheinander abspielen“</b> wählst du, wo es läuft. <b>„Am Fernseher“</b> schaltet ihn bei Bedarf ein und startet die älteste nicht gesehene Folge. Ist sie zu Ende, startet von selbst die nächste – immer nach Datum, auch wenn die Liste „Neueste zuerst“ zeigt.</li>
       <li><b>„Auf diesem Gerät“ (neu in 1.11)</b> öffnet die offenen Folgen als Wiedergabeliste bei YouTube, der Fernseher bleibt aus. YouTube nimmt höchstens ${GERAET_HOECHSTENS} auf einmal und beginnt die erste Folge immer von vorn. Was du dort schaust, erfährt Home Assistant nicht: Hake es danach selbst ab, z. B. mit „Alle als gesehen markieren“.</li>
@@ -2084,7 +2218,8 @@ class PebsYoutubeSerienKarte extends HTMLElement {
       <li><b>− und +</b> ändern die Lautstärke, das Lautsprecher-Symbol schaltet stumm. Kommt der Ton aus einem anderen Gerät, z. B. einer Soundbar: Zahnrad in der Übersicht → Fernseher → „Lautstärke regeln über“.</li>
       <li><b>„Vorherige“ und „Nächste“</b> starten die Folge darüber oder darunter in der Liste des Abos, so wie sie dort sortiert ist, auch schon gesehene. Läuft „Nacheinander abspielen“, geht es in dessen Reihenfolge vor und zurück.</li></ul>`)
       + e("listen", "Eigene Listen (neu in 1.4)", `<ul>
-      <li><b>+</b> neben einem Video öffnet deine Listen: antippen fügt hinzu, noch einmal antippen nimmt wieder heraus. Dort lässt sich auch gleich eine neue Liste anlegen. Ein Listen-Symbol statt + heißt: Das Video steht schon in einer Liste.</li>
+      <li><b>+</b> neben einem Video öffnet deine Listen: antippen fügt hinzu, noch einmal antippen nimmt wieder heraus. Dort lässt sich auch gleich eine neue Liste anlegen. Ein Listen-Symbol statt + heißt: Das Video steht schon in einer Liste oder in der Warteschlange.</li>
+      <li><b>Liste suchen (neu in 1.12):</b> Im selben Fenster stehen die Listen von A–Z, das Suchfeld darüber zeigt nur passende. So legst du keine doppelt an.</li>
       <li><b>Mehrere auswählen:</b> im Abo über der Folgenliste einschalten, Videos antippen und unten auf „Hinzufügen“.</li>
       <li><b>Meine Listen</b> findest du oben in der Übersicht. Umbenennen und Löschen geht in der Liste über das Zahnrad.</li>
       <li>Die Listen gibt es nur in Home Assistant, nicht bei YouTube. „Gesehen“ und die Stelle gelten gemeinsam mit dem Abo.</li>
@@ -2149,9 +2284,35 @@ class PebsYoutubeSerienKarte extends HTMLElement {
       this.shadowRoot.activeElement?.blur?.();
       const ids = a === "merken" ? [folge] : [...this._auswahl];
       // In einer Liste kann das Abo schon weg sein – dort sucht die Integration das Video selbst
-      this._fenster = { serie: this._tab === "listen" ? "" : this._serie().id, ids, geaendert: false };
+      this._fenster = { serie: this._tab === "listen" ? "" : this._serie().id, ids, geaendert: false, suche: "" };
       this._render();
     } else if (a === "fenster-zu") this._fensterZu();
+    else if (a === "s-dazu") {
+      const w = folge ? null : this._fenster, ids = folge ? [folge] : w?.ids, wert = el.dataset.wert;
+      if (!ids) return;
+      const von = folge ? (this._tab === "listen" ? "" : serie) : w.serie;
+      this._sp.speichern(el, async () => {
+        await this._dienst("warteschlange", { aktion: wert, folgen: ids, ...(von ? { serie: von } : {}) });
+        if (w) w.geaendert = true;
+        return true;
+      }, { laeuft: "Wird eingereiht …", ok: wert === "naechste" ? "✓ Kommt als Nächstes" : "✓ Steht am Ende", fehler: "✗ Nicht eingereiht" });
+    } else if (a === "s-link") {
+      this._sp.speichern(el, async () => {
+        const link = this._wert("s-link");
+        if (!link) return "Bitte einen Link einfügen.";
+        this.shadowRoot.activeElement?.blur?.();
+        await this._dienst("warteschlange", { aktion: el.dataset.wert, link });
+        this._leeren("s-link");
+        return true;
+      }, { laeuft: "Wird eingereiht …", ok: "✓ Eingereiht", fehler: "✗ Nicht eingereiht" });
+    } else if (a === "s-start") ak.aktualisieren(el, () => this._dienst("nacheinander", { schlange: true, ...(folge ? { folge } : {}), von_vorn: !!el.dataset.vorn }), { laeuft: "Fernseher startet …", ok: "Gestartet", fehler: "Nicht gestartet" });
+    else if (a === "s-platz") this._sp.speichern(el, () => this._dienst("warteschlange", { aktion: "verschieben", folgen: [folge], platz: Number(el.dataset.platz) }));
+    else if (a === "s-weg") this._sp.speichern(el, () => this._dienst("warteschlange", { aktion: "entfernen", folgen: [folge] }), { laeuft: "…", ok: "✓", fehler: "✗" });
+    else if (a === "s-leeren") this._sp.speichern(el, () => this._dienst("warteschlange", { aktion: "leeren" }), { laeuft: "Wird geleert …", ok: "✓ Geleert", fehler: "✗ Nicht geleert" });
+    else if (a === "s-zurueck") {
+      const weg = this._d.schlange.weg, folgen = el.dataset.alle ? weg.filter((f) => f.weg_am === weg[0].weg_am).map((f) => f.id) : [folge];
+      this._sp.speichern(el, () => this._dienst("warteschlange", { aktion: "zurueck", folgen }), { laeuft: "Wird zurückgeholt …", ok: "✓ Zurück", fehler: "✗ Nicht möglich" });
+    }
     else if (a === "in-liste") {
       const l = this._d.listen.find((x) => x.id === el.dataset.liste), w = this._fenster;
       if (!l || !w) return;
@@ -2185,7 +2346,7 @@ class PebsYoutubeSerienKarte extends HTMLElement {
       this._sp.speichern(el, () => this._dienst("liste_entfernen", { liste: id }), { laeuft: "Wird gelöscht …", ok: "✓ Gelöscht", fehler: "✗ Nicht gelöscht" })
         .then(() => { this._wegFrage = ""; if (this._wahl === id && !this._listeOffen()) this._gehe("listen"); });
     }
-    else if (a === "serie") { this._herkunft = this._tab === "listen" ? null : { id: serie, top: el.getBoundingClientRect().top }; this._gehe("abos", serie); }
+    else if (a === "serie") { this._herkunft = this._tab !== "abos" ? null : { id: serie, top: el.getBoundingClientRect().top }; this._gehe("abos", serie); }
     else if (a === "blaettern") { if (serie) this._gehe("abos", serie); }
     else if (a === "ruecksprung") {
       this._ruecksprung = el.dataset.wert;
@@ -2303,8 +2464,9 @@ class PebsYoutubeSerienKarte extends HTMLElement {
       .sortieren { align-items: center; } .sortieren > span { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--ink2); } .sortieren ha-icon { --mdc-icon-size: 17px; }
       #suche { flex: 1 1 160px; max-width: 280px; } #abosuche { width: 100%; margin-top: 10px; }
       .knopf.zurueck { margin-bottom: 10px; } .knopf:disabled { opacity: .45; cursor: default; }
-      .bereiche { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: var(--wash); border-radius: 12px; padding: 4px; margin-top: 10px; } .bereiche button { display: flex; align-items: center; justify-content: center; gap: 6px; font: inherit; color: var(--ink2); background: none; border: 0; border-radius: 9px; padding: 9px 6px; cursor: pointer; } .bereiche button.an { background: var(--card-background-color, #fff); color: var(--akzent); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.18); } .bereiche ha-icon { --mdc-icon-size: 19px; }
+      .bereiche { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; background: var(--wash); border-radius: 12px; padding: 4px; margin-top: 10px; } .bereiche button { display: flex; align-items: center; justify-content: center; gap: 6px; font: inherit; color: var(--ink2); background: none; border: 0; border-radius: 9px; padding: 9px 6px; cursor: pointer; } .bereiche button.an { background: var(--card-background-color, #fff); color: var(--akzent); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.18); } .bereiche ha-icon { --mdc-icon-size: 19px; }
       .z-reihe { display: flex; align-items: center; } .z-reihe .zeile { flex: 1; min-width: 0; } .plus { flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: 1px solid var(--rand); border-radius: 50%; background: none; color: var(--akzent); cursor: pointer; margin: 0 2px 0 6px; } .plus.drin { background: var(--wash); border-color: var(--akzent); }
+      .griff { flex: none; width: 36px; align-self: stretch; min-height: 48px; display: grid; place-items: center; border: 0; background: none; color: var(--ink2); padding: 0; cursor: grab; touch-action: none; } .sreihe { background: var(--card-background-color, #fff); } .sreihe:not(.zieht) { transition: transform .15s; } .sreihe.zieht { position: relative; z-index: 3; box-shadow: 0 4px 16px rgba(0,0,0,.35); cursor: grabbing; } .weg-zeile { display: flex; align-items: center; gap: 10px; padding: 6px 0; } .weg-zeile .klein-bild { flex-basis: 80px; } .weg-zeile .knopf { flex: none; } [hidden] { display: none !important; } #listensuche { width: 100%; }
       .gewaehlt { background: color-mix(in srgb, var(--akzent) 12%, transparent); border-radius: 10px; } .gewaehlt .zeile > ha-icon { color: var(--akzent); }
       .auswahl { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; background: var(--card-background-color, #fff); border: 1px solid var(--akzent); border-radius: 14px; padding: 6px 12px; box-shadow: 0 2px 10px rgba(0,0,0,.25); } .auswahl .knoepfe { margin: 0; } #auswahl { position: sticky; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); z-index: 2; margin-top: 8px; }
       dialog { border: 0; border-radius: 16px; padding: 14px 16px; width: min(440px, calc(100vw - 32px)); max-height: 80vh; box-sizing: border-box; overflow: auto; color: var(--ink); background: var(--card-background-color, #fff); font-size: 14px; line-height: 1.4; box-shadow: 0 6px 30px rgba(0,0,0,.35); } dialog::backdrop { background: rgba(0,0,0,.45); }
@@ -2329,7 +2491,7 @@ class PebsYoutubeSerienKarte extends HTMLElement {
       .reihe { display: flex; gap: 8px; margin: 8px 0; flex-wrap: wrap; } .reihe input { flex: 1 1 200px; } .gut-text { color: var(--gut); display: flex; align-items: center; gap: 5px; }
       summary { cursor: pointer; padding: 4px 0; } section ol { padding-left: 20px; } section li { margin: 6px 0; }
       .erkl { border-top: 1px solid var(--rand); font-size: 13px; } .erkl summary { display: flex; align-items: center; gap: 6px; color: var(--ink2); padding: 8px 0; list-style: none; } .erkl summary::-webkit-details-marker { display: none; } .erkl ha-icon { --mdc-icon-size: 17px; } .erkl ul { padding-left: 18px; margin: 4px 0 10px; } .erkl li { margin: 4px 0; } .erkl code { overflow-wrap: anywhere; } #erkl { margin-top: 14px; } .version { font-size: 11px; color: var(--ink2); }
-      @media (max-width: 560px) { .weiter { flex-direction: column; } .gross { flex: none; width: 100%; } #suche { max-width: none; } .klein-bild { flex-basis: 96px; } }
+      @media (max-width: 560px) { .weiter { flex-direction: column; } .gross { flex: none; width: 100%; } #suche { max-width: none; } .klein-bild { flex-basis: 96px; } .bereiche button { flex-direction: column; gap: 2px; font-size: 12px; padding: 7px 2px; } }
     `;
   }
 }

@@ -27,6 +27,9 @@
 - `in_allen` (Haken „Mitspielen“) gilt für die Reihe über alle Abos, die große Zahl in der Übersicht und `alle_gesehen` mit `alle`.
 - Automatisch aktualisiert wird im Abstand `daten["minuten"]`, mindestens `_mindestens()` (Tageskontingent). Ohne neue Videos bleiben `_voll` und die gespeicherte Datei unberührt.
 - Eigene Listen (`daten["listen"]`) merken sich je Video Abo, Titel, Datum und Länge; der Stand kommt immer aus dem Abo (`_videos`).
+- Warteschlange (`daten["schlange"]`): läuft als Reihe mit der Kennung `SCHLANGE` durch dieselbe Technik wie „Nacheinander“. Beim Wechsel auf „gesehen“ nimmt `_stand_setzen` das Video heraus, `schlange_weg` ist der Papierkorb. `_d_abspielen` beendet sie nicht, sondern schiebt das Video dazwischen.
+- Videos ohne Abo liegen in `daten["einzeln"]`, aufgebaut wie ein Abo, aber nie in der Übersicht. Wo auch diese gemeint sind: `_quelle` und `_alle` statt `_serie` und `daten["serien"]`.
+- Ziehen in der Warteschlange (`_ziehen`): solange `_zieht` gilt, zeichnet die Karte nichts neu.
 - Kanäle holen beim Aktualisieren nur neue Videos (`neue_folgen`), die ganze Liste etwa alle 1–2 Wochen (`ganz_am`) – schont das Tageskontingent.
 - Karte: gemeinsame peBs-Bausteine (Position, Speichern, Aktualisieren, ✕, Markieren) unverändert aus den anderen Karten übernehmen. Neue Funktionen in `_erklaerungen` zugeklappt beschreiben.
 - Der YouTube-Schlüssel geht nur über den Websocket-Befehl `schluessel` (Admins) und liegt in einem eigenen Store.

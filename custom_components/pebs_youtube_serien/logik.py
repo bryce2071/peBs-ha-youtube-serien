@@ -55,6 +55,16 @@ def link_lesen(text: Any) -> tuple[str, str] | None:
     return None
 
 
+def video_aus(text: Any) -> str:
+    """Video-Kennung aus einem Link, auch wenn dieser zusätzlich eine Playlist nennt. Leer: kein Video."""
+    if (gelesen := link_lesen(text)) is None:
+        return ""
+    if gelesen[0] == "video":
+        return gelesen[1]
+    m = re.search(r"[?&]v=([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])", str(text))
+    return m.group(1) if m else ""
+
+
 def dauer_sekunden(iso: Any) -> int:
     m = re.fullmatch(r"P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?", str(iso or ""))
     if not m:
