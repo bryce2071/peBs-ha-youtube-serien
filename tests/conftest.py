@@ -80,6 +80,9 @@ class Store:
     async def async_load(self):
         return self.ablage.get(self.s)
 
+    async def async_remove(self):
+        self.ablage.pop(self.s, None)
+
     async def async_save(self, daten):
         self.ablage[self.s] = daten
 
@@ -103,7 +106,7 @@ class ClientError(Exception):
 
 
 modul("aiohttp", ClientError=ClientError, ClientTimeout=lambda total: total)
-modul("voluptuous", Schema=lambda *a, **k: None, Required=str, ALLOW_EXTRA=1)
+modul("voluptuous", Schema=lambda *a, **k: None, Required=str, Optional=lambda n, default=None: n, ALLOW_EXTRA=1)
 modul("homeassistant.config_entries", ConfigEntry=ConfigEntry, ConfigEntryState=SimpleNamespace(LOADED=1))
 modul("homeassistant.const", Platform=SimpleNamespace(BUTTON="button", SENSOR="sensor"))
 modul("homeassistant.core", HomeAssistant=object, ServiceCall=object, ServiceResponse=object, callback=lambda f: f,
@@ -139,6 +142,25 @@ class Netz:
     def __init__(self):
         self.abrufe = []
         self.schluessel_ok = True
+        self.google = []  # vorbereitete Antworten von Google: (Status, Daten)
+        self.gesendet = []
+
+    def post(self, url, data, timeout):
+        self.gesendet.append((url.rsplit("googleapis.com/", 1)[1], data))
+        status, daten = self.google.pop(0)
+
+        class Antwort:
+            async def __aenter__(self):
+                self.status = status
+                return self
+
+            async def __aexit__(self, *_):
+                return None
+
+            async def json(self, content_type=None):
+                return dict(daten)
+
+        return Antwort()
 
     def get(self, url, params, headers, timeout):
         teil = url.rsplit("/", 1)[1]
@@ -166,6 +188,9 @@ class Netz:
         elif teil == "channels":
             a.daten = {"items": [{"id": "UC" + "k" * 22, "snippet": {"title": "Testkanal"},
                                   "contentDetails": {"relatedPlaylists": {"uploads": "UU" + "k" * 22}}}]}
+        elif "Authorization" in headers:
+            assert headers["Authorization"] == "Bearer zugriff1" and "X-Goog-Api-Key" not in headers
+            a.daten = EIGENE[params["playlistId"]] if teil == "playlistItems" else EIGENE["alle"]
         elif teil == "playlistItems":
             if params["playlistId"].startswith("UUSH"):
                 a.status, a.daten = 404, {"error": {"errors": [{"reason": "playlistNotFound"}]}}
@@ -178,6 +203,21 @@ class Netz:
         elif teil == "videos":
             a.daten = {"items": [video(int(i[-3:])) for i in params["id"].split(",")]}
         return a
+
+
+def _eigene(*playlists):
+    aus = {"alle": {"items": []}}
+    for kennung, name, nummern in playlists:
+        aus["alle"]["items"].append({"id": kennung, "snippet": {"title": name, "publishedAt": "2024-01-01T00:00:00Z"},
+                                     "contentDetails": {"itemCount": len(nummern)}, "status": {"privacyStatus": "private"}})
+        aus[kennung] = {"items": [{"snippet": {"title": f"Folge {n}", "resourceId": {"videoId": f"video___{n:03d}"},
+                                               "videoOwnerChannelTitle": "Kanal"}} for n in nummern]}
+    return aus
+
+
+EIGENE = _eigene(("P1", "Camping", (1, 2)), ("P2", "camping!", (3,)), ("P3", "Sizilien 1", (4, 5, 6)),
+                 ("P4", "Sizilien 2", (7, 8, 9)), ("P5", "Musik", (10, 11, 12, 13)), ("P6", "Lieder", (10, 11, 12)),
+                 ("P7", "Wohnmobil", ()), ("P8", "Wohnmobile", (20,)))
 
 
 def vid(n):

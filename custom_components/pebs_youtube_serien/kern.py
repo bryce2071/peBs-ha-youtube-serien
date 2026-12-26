@@ -44,6 +44,7 @@ from .const import (
     GANZ_NEU_TAGE,
     GERAET_HOECHSTENS,
     GLEICHZEITIG,
+    PLAYLISTS_STUNDEN,
     REIHE_ENDE_SEKUNDEN,
     REIHE_GEDULD_SEKUNDEN,
     RUECKGAENGIG_MINUTEN,
@@ -51,6 +52,7 @@ from .const import (
     SCHLANGE_HOECHSTENS,
     SIGNAL_NEU,
     SIGNAL_STELLE,
+    SPEICHER_PLAYLISTS,
     SPEICHER_SCHLUESSEL,
     SPEICHER_VERSION,
     SPEICHER_ZUGANG,
@@ -60,6 +62,7 @@ from .const import (
     TEXTE_START_SEKUNDEN,
     WIEDERHOLEN_MINUTEN,
 )
+from .konto import Konto
 from .quellen import QuellenFehler, YouTube
 from .texte import Beschreibungen
 
@@ -84,6 +87,10 @@ class SerienKern:
         self.daten: dict[str, Any] = {"serien": [], "tv": {}, "listen": [], "minuten": AKTUALISIEREN_MINUTEN, "filter": FILTER[0],
                                       "alle_am": "", "schlange": [], "schlange_weg": [], "einzeln": _einzeln()}
         self._schluessel = ""
+        self._konto = Konto(hass, self._zugang_sichern, lambda: async_dispatcher_send(hass, SIGNAL_NEU))
+        self._playlist_ablage: Store[dict[str, Any]] = Store(hass, SPEICHER_VERSION, SPEICHER_PLAYLISTS, private=True)
+        self._playlists: dict[str, Any] = {"am": "", "liste": [], "doppelt": [], "fehler": ""}
+        self._playlists_holt = False
         self._texte = Beschreibungen(hass.config.path(TEXTE_DATEI))
         self._texte_holt = False
         self._sitzung: logik.Sitzung | None = None
@@ -114,19 +121,28 @@ class SerienKern:
                 serie["reihenfolge"] = logik.reihenfolge_fuer(serie.get("art") or "", serie.get("reihenfolge") or "datum")
                 if serie["reihenfolge"].startswith("datum"):
                     serie["folgen"] = logik.sortieren(serie.get("folgen") or [], serie["reihenfolge"])
-        self._schluessel = str((await self._zugang.async_load() or {}).get("schluessel") or "")
+        zugang = await self._zugang.async_load() or {}
+        self._schluessel = str(zugang.get("schluessel") or "")
+        self._konto.daten = dict(zugang.get("google") or {})
+        if self._konto.daten:  # auch mit abgelaufener Anmeldung den letzten Stand zeigen
+            self._playlists.update(await self._playlist_ablage.async_load() or {})
+
+    async def _zugang_sichern(self) -> None:
+        await self._zugang.async_save({"schluessel": self._schluessel, "google": self._konto.daten})
 
     async def async_start(self) -> None:
         self._tv_beobachten()
         self._ab.append(async_track_time_interval(self.hass, self._takt, timedelta(seconds=TAKT_SEKUNDEN)))
         self._ab.append(async_track_time_interval(self.hass, self._regelmaessig, timedelta(minutes=1)))
         self.entry.async_create_background_task(self.hass, self._regelmaessig(), "pebs_youtube_serien_start")
+        self._ab.append(async_track_time_interval(self.hass, self._playlists_faellig, timedelta(hours=1)))
         self._ab.append(async_track_time_interval(self.hass, self._texte_nachholen, timedelta(minutes=30)))
         self.entry.async_create_background_task(self.hass, self._texte_nachholen(warten=TEXTE_START_SEKUNDEN),
                                                 "pebs_youtube_serien_texte")
 
     async def async_stop(self) -> None:
         self._reihe = None
+        self._konto.abbrechen()
         self._wecker_aus()
         for ab in self._ab:
             ab()
@@ -996,12 +1012,90 @@ class SerienKern:
             except QuellenFehler as err:
                 return str(err)
         self._schluessel = schluessel
-        await self._zugang.async_save({"schluessel": schluessel})
+        await self._zugang_sichern()
         async_dispatcher_send(self.hass, SIGNAL_NEU)
         self._versuch.clear()
         if schluessel:
             self.entry.async_create_background_task(self.hass, self._regelmaessig(), "pebs_youtube_serien_holen")
         return ""
+
+    # ------------------------------------------------------------ Eigene Playlists bei YouTube
+
+    @property
+    def playlists(self) -> dict[str, Any]:
+        p = self._playlists
+        return {"konto": self._konto.ansicht, "holt": self._playlists_holt, "am": p["am"], "fehler": p["fehler"],
+                "doppelt": p["doppelt"], "liste": [{k: v for k, v in x.items() if k != "videos"} for x in p["liste"]]}
+
+    def playlist_voll(self, kennung: str) -> dict[str, Any]:
+        for p in self._playlists["liste"]:
+            if p["id"] == kennung:
+                return p
+        raise ServiceValidationError("Diese Playlist gibt es nicht mehr.")
+
+    async def async_konto(self, aktion: str, client_id: str = "", client_secret: str = "") -> str:
+        """Verbinden, Playlists holen, Verbinden abbrechen oder trennen. Gibt einen Fehlertext zurück."""
+        if aktion == "verbinden":
+            try:
+                code = await self._konto.beginnen(client_id, client_secret)
+            except QuellenFehler as err:
+                return str(err)
+            self.entry.async_create_background_task(self.hass, self._konto_warten(code), "pebs_youtube_serien_konto")
+        elif aktion == "abbrechen":
+            self._konto.abbrechen()
+            async_dispatcher_send(self.hass, SIGNAL_NEU)
+        elif aktion == "trennen":
+            self._playlists = {"am": "", "liste": [], "doppelt": [], "fehler": ""}
+            await self._playlist_ablage.async_remove()
+            await self._konto.trennen()
+        elif aktion == "holen":
+            return await self._playlists_holen()
+        else:
+            return "Aktion: verbinden, abbrechen, trennen oder holen."
+        return ""
+
+    async def _konto_warten(self, code: dict[str, Any]) -> None:
+        if await self._konto.warten(code):
+            await self._playlists_holen()
+
+    async def _playlists_faellig(self, _jetzt: datetime | None = None) -> None:
+        grenze = (dt_util.utcnow() - timedelta(hours=PLAYLISTS_STUNDEN)).isoformat(timespec="seconds")
+        if self._konto.verbunden and self._playlists["am"] <= grenze:
+            await self._playlists_holen()
+
+    async def _playlists_holen(self) -> str:
+        """Alle Playlists mit ihren Videos. Bei einem Fehler bleibt der alte Stand."""
+        if self._playlists_holt:
+            return ""
+        self._playlists_holt = True
+        async_dispatcher_send(self.hass, SIGNAL_NEU)
+        fehler = ""
+        try:
+            youtube = YouTube(self.hass, zugriff=self._konto.zugriff)
+            liste = await youtube.meine_playlists()
+            gleichzeitig = asyncio.Semaphore(GLEICHZEITIG)
+
+            async def videos(p: dict[str, Any]) -> None:
+                async with gleichzeitig:
+                    try:
+                        p["videos"] = await youtube.playlist_videos(p["id"]) if p["anzahl"] else []
+                    except QuellenFehler as err:
+                        if err.grund != "playlistNotFound":
+                            raise
+                        p["videos"] = []  # eben erst gelöscht
+
+            await asyncio.gather(*(videos(p) for p in liste))
+            doppelt = await self.hass.async_add_executor_job(logik.playlists_doppelt, liste)
+            if self._konto.verbunden:  # inzwischen getrennt? Dann nichts behalten
+                self._playlists = {"am": dt_util.utcnow().isoformat(timespec="seconds"), "liste": liste, "doppelt": doppelt,
+                                   "fehler": ""}
+                await self._playlist_ablage.async_save(self._playlists)
+        except QuellenFehler as err:
+            fehler = self._playlists["fehler"] = str(err)
+        finally:
+            self._playlists_holt = False
+            async_dispatcher_send(self.hass, SIGNAL_NEU)
+        return fehler
 
     # ------------------------------------------------------------ Dienste
 

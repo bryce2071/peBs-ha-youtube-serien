@@ -4,10 +4,11 @@ from __future__ import annotations
 
 DOMAIN = "pebs_youtube_serien"
 NAME = "peBs YouTube-Serien"
-VERSION = "1.12.0"
+VERSION = "1.13.0"
 
 SPEICHER_SCHLUESSEL = f"{DOMAIN}.daten"
 SPEICHER_ZUGANG = f"{DOMAIN}.zugang"  # YouTube-Schlüssel – getrennt von den Daten, nie in der Ansicht
+SPEICHER_PLAYLISTS = f"{DOMAIN}.playlists"  # eigene Playlists bei YouTube, auch private
 SPEICHER_VERSION = 1
 
 STATIC_URL = "/pebs_youtube_serien_dateien"
@@ -21,6 +22,9 @@ WS_SERIE = f"{DOMAIN}/serie"  # ein Abo mit allen Folgen
 WS_LISTE = f"{DOMAIN}/liste"  # eine eigene Liste mit ihren Videos
 WS_SUCHE = f"{DOMAIN}/suche"  # Suche in den Beschreibungen eines Abos
 WS_ABO = f"{DOMAIN}/abonnieren"
+WS_PLAYLISTS = f"{DOMAIN}/playlists"  # eigene Playlists bei YouTube, nur für Administratoren
+WS_PLAYLIST = f"{DOMAIN}/playlist"  # eine davon mit ihren Videos
+WS_KONTO = f"{DOMAIN}/konto"  # Google-Konto verbinden, Playlists holen, trennen
 WS_SCHLUESSEL = f"{DOMAIN}/schluessel"  # bewusst kein Dienst: Dienstaufrufe stehen im Ereignisverlauf
 
 DIENST_ABSPIELEN = "abspielen"
@@ -44,6 +48,9 @@ DIENSTE = (DIENST_ABSPIELEN, DIENST_AKTUALISIEREN, DIENST_ALLE_GESEHEN, DIENST_E
            DIENST_SERIE_HINZUFUEGEN, DIENST_WECHSELN)
 
 API_URL = "https://www.googleapis.com/youtube/v3"
+GOOGLE_URL = "https://oauth2.googleapis.com"
+GOOGLE_RECHT = "https://www.googleapis.com/auth/youtube.readonly"  # nur lesen
+PLAYLISTS_STUNDEN = 24  # so oft werden die eigenen Playlists von selbst geholt
 AKTUALISIEREN_MINUTEN = 720  # Vorgabe; einstellbar in der Karte
 WIEDERHOLEN_MINUTEN = 30  # nach einem Fehler frühestens dann noch einmal
 ABRUFE_AM_TAG = 8000  # davon 10.000 frei; der Rest bleibt für ganze Listen und den Knopf

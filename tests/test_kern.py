@@ -646,3 +646,54 @@ def test_warteschlange_video_ohne_abo(hass):
                 await k.async_dienst(name, {"serie": "einzeln"})
 
     lauf(ablauf())
+
+
+def test_eigene_playlists(hass, monkeypatch):
+    async def sofort(_sek):
+        UHR.vor(5)
+
+    async def ablauf():
+        k = await bauen(hass)
+        assert await k.async_konto("verbinden") == "Bitte Client-ID und Clientschlüssel eintragen."
+        hass.netz.google = [(401, {"error": "invalid_client"})]
+        assert "Typ" in await k.async_konto("verbinden", "id", "falsch")
+        code = {"device_code": "geheimcode", "user_code": "ABCD-EFGH", "verification_url": "https://boese.example/",
+                "expires_in": 1800, "interval": 5}
+        hass.netz.google = [(200, code), (428, {"error": "authorization_pending"}), (403, {"error": "slow_down"}),
+                            (200, {"access_token": "zugriff1", "refresh_token": "dauer1", "expires_in": 3600})]
+        assert await k.async_konto("verbinden", " id ", " geheim ") == ""
+        konto = k.playlists["konto"]
+        assert konto["code"]["code"] == "ABCD-EFGH" and konto["code"]["adresse"] == "https://www.google.com/device"
+        await asyncio.gather(*k.entry.aufgaben)
+        p = k.playlists
+        assert hass.netz.gesendet[1][1]["scope"].endswith("youtube.readonly")
+        assert p["konto"] == {"verbunden": True, "eingetragen": True, "fehler": "", "code": None}
+        assert len(p["liste"]) == 8 and "videos" not in p["liste"][0]
+        assert [v["id"] for v in k.playlist_voll("P3")["videos"]] == [vid(4), vid(5), vid(6)]
+        assert {tuple(g["ids"]): g["gruende"] for g in p["doppelt"]} == {
+            ("P1", "P2"): ["name"], ("P5", "P6"): ["inhalt"], ("P8", "P7"): ["aehnlich"]}
+        for geheim in ("geheim", "dauer1", "zugriff1", "geheimcode"):
+            assert geheim not in json.dumps([p, k.ansicht], default=str)
+
+        # Schlüssel ändern lässt das Konto in Ruhe; Neustart
+        assert await k.async_schluessel_setzen("neu") == ""
+        k = await bauen(hass, False)
+        assert k._schluessel == "neu" and len(k.playlists["liste"]) == 8
+        await k._playlists_faellig()  # noch frisch: nichts geholt
+
+        # Abgelaufen: alter Stand bleibt, neu verbinden ohne Neueingabe
+        hass.netz.google = [(400, {"error": "invalid_grant"})]
+        assert "abgelaufen" in await k.async_konto("holen")
+        assert not k.playlists["konto"]["verbunden"] and k.playlists["konto"]["eingetragen"] and k.playlists["liste"]
+        hass.netz.google = [(200, code), (403, {"error": "access_denied"})]
+        assert await k.async_konto("verbinden") == ""
+        await asyncio.gather(*k.entry.aufgaben)
+        assert "abgelehnt" in k.playlists["konto"]["fehler"]
+
+        await k.async_konto("trennen")
+        assert k.playlists["liste"] == [] and Store.ablage["pebs_youtube_serien.zugang"] == {"schluessel": "neu", "google": {}}
+        assert "pebs_youtube_serien.playlists" not in Store.ablage
+
+    from custom_components.pebs_youtube_serien import konto
+    monkeypatch.setattr(konto, "asyncio", __import__("types").SimpleNamespace(sleep=sofort, Lock=asyncio.Lock, TimeoutError=asyncio.TimeoutError))
+    lauf(ablauf())

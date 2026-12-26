@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 import re
 from typing import Any
 import unicodedata
@@ -115,6 +116,50 @@ def reihenfolge_fuer(art: str, reihenfolge: str) -> str:
     if art == "kanal":
         return {"playlist": "datum_neu", "playlist_rueckwaerts": "datum"}.get(reihenfolge, reihenfolge)
     return reihenfolge
+
+
+AEHNLICH = 0.88  # so ähnlich müssen zwei Namen mindestens sein
+GEMEINSAM = 0.8  # so viel der kleineren Playlist muss auch in der größeren stehen
+
+
+def playlists_doppelt(playlists: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Gruppen von Playlists, die wohl doppelt sind: gleicher oder ähnlicher Name oder großteils dieselben Videos."""
+    namen = [norm(p["name"]) for p in playlists]
+    ziffern = [re.sub(r"\D+", " ", p["name"]).split() for p in playlists]
+    videos = [{v["id"] for v in p.get("videos") or [] if v["id"]} for p in playlists]
+    gruppe = list(range(len(playlists)))
+
+    def kopf(i: int) -> int:
+        while gruppe[i] != i:
+            i = gruppe[i]
+        return i
+
+    paare = []
+    for i, name in enumerate(namen):
+        vergleich = SequenceMatcher(None, "", name, autojunk=False)
+        for j in range(i):
+            grund = ""
+            if name and name == namen[j]:
+                grund = "name"
+            # „Teil 1“ und „Teil 2“ sind nicht doppelt
+            elif min(len(name), len(namen[j])) >= 5 and ziffern[i] == ziffern[j]:
+                vergleich.set_seq1(namen[j])
+                if vergleich.real_quick_ratio() >= AEHNLICH and vergleich.quick_ratio() >= AEHNLICH \
+                        and vergleich.ratio() >= AEHNLICH:
+                    grund = "aehnlich"
+            kleiner = min(len(videos[i]), len(videos[j]))
+            inhalt = kleiner >= 3 and len(videos[i] & videos[j]) >= GEMEINSAM * kleiner
+            if grund or inhalt:
+                paare.append((i, {g for g in (grund, "inhalt" if inhalt else "") if g}))
+                gruppe[kopf(i)] = kopf(j)
+    gruende: dict[int, set[str]] = {}
+    for i, g in paare:
+        gruende.setdefault(kopf(i), set()).update(g)
+    aus = []
+    for k, g in gruende.items():
+        drin = sorted((i for i in range(len(playlists)) if kopf(i) == k), key=lambda i: (-playlists[i]["anzahl"], namen[i]))
+        aus.append({"ids": [playlists[i]["id"] for i in drin], "gruende": [x for x in ("name", "aehnlich", "inhalt") if x in g]})
+    return sorted(aus, key=lambda x: next(namen[i] for i, p in enumerate(playlists) if p["id"] == x["ids"][0]))
 
 
 def fertig_ab(dauer: float) -> float:

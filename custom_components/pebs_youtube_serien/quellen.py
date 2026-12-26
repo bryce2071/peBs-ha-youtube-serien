@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import aiohttp
@@ -45,17 +46,21 @@ def _fehler(status: int, daten: Any) -> QuellenFehler:
 
 
 class YouTube:
-    def __init__(self, hass: HomeAssistant, schluessel: str) -> None:
+    def __init__(self, hass: HomeAssistant, schluessel: str = "",
+                 zugriff: Callable[[], Awaitable[str]] | None = None) -> None:
+        """Mit ``schluessel`` für Öffentliches, mit ``zugriff`` (Token des Kontos) auch für eigene, private Playlists."""
         self._hass = hass
+        self._zugriff = zugriff
         self._schluessel = schluessel
         self.beschreibungen: dict[str, str] = {}  # beim Holen der Folgen mitgelesen; der Kern leert sie
 
     async def _holen(self, teil: str, **parameter: Any) -> dict[str, Any]:
         sitzung = async_get_clientsession(self._hass)
+        kopf = {"Authorization": f"Bearer {await self._zugriff()}"} if self._zugriff else {"X-Goog-Api-Key": self._schluessel}
         try:
             # Schlüssel im Kopf statt in der Adresse, damit er in keinem Protokoll landet
             async with sitzung.get(f"{API_URL}/{teil}", params={k: str(v) for k, v in parameter.items()},
-                                   headers={"X-Goog-Api-Key": self._schluessel},
+                                   headers=kopf,
                                    timeout=aiohttp.ClientTimeout(total=25)) as antwort:
                 try:
                     daten = await antwort.json(content_type=None)
@@ -101,6 +106,41 @@ class YouTube:
         if (folge := logik.folge_aus(eintraege[0], set())) is None:
             raise QuellenFehler("Dieses Video lässt sich noch nicht abspielen (Livestream oder Premiere).")
         return folge, str((eintraege[0].get("snippet") or {}).get("channelTitle") or "")
+
+    async def meine_playlists(self) -> list[dict[str, Any]]:
+        """Alle Playlists des verbundenen Kontos, ohne Videos. „Später ansehen“ gibt YouTube nicht heraus."""
+        aus: dict[str, dict[str, Any]] = {}
+        seite = ""
+        for _ in range(MAX_SEITEN):
+            mehr = {"pageToken": seite} if seite else {}
+            daten = await self._holen("playlists", part="snippet,contentDetails,status", mine="true", maxResults=50, **mehr)
+            for e in daten.get("items") or []:
+                kopf = e.get("snippet") or {}
+                aus[str(e["id"])] = {
+                    "id": str(e["id"]), "name": str(kopf.get("title") or ""), "angelegt": str(kopf.get("publishedAt") or ""),
+                    "anzahl": int((e.get("contentDetails") or {}).get("itemCount") or 0), "bild": _bild(kopf),
+                    "sicht": str((e.get("status") or {}).get("privacyStatus") or "")}
+            seite = str(daten.get("nextPageToken") or "")
+            if not seite:
+                break
+        return list(aus.values())
+
+    async def playlist_videos(self, playlist: str) -> list[dict[str, str]]:
+        """Videos einer Playlist in ihrer Reihenfolge, auch doppelte. ``da``: noch abspielbar."""
+        aus: list[dict[str, Any]] = []
+        seite = ""
+        for _ in range(MAX_SEITEN):
+            mehr = {"pageToken": seite} if seite else {}
+            daten = await self._holen("playlistItems", part="snippet", playlistId=playlist, maxResults=50, **mehr)
+            for e in daten.get("items") or []:
+                kopf = e.get("snippet") or {}
+                aus.append({"id": str((kopf.get("resourceId") or {}).get("videoId") or ""), "titel": str(kopf.get("title") or ""),
+                            "kanal": str(kopf.get("videoOwnerChannelTitle") or ""),
+                            "da": bool(kopf.get("videoOwnerChannelTitle"))})
+            seite = str(daten.get("nextPageToken") or "")
+            if not seite:
+                break
+        return aus
 
     async def _liste(self, playlist: str, bekannt: set[str] | None = None) -> list[str]:
         """Video-Kennungen der Liste. Mit ``bekannt`` nur bis zur ersten Seite, auf der ein bekanntes Video steht."""
