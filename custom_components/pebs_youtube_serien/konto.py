@@ -1,4 +1,6 @@
-"""Anmeldung am eigenen Google-Konto über den Geräte-Code (wie beim Fernseher) – nur mit Leserecht für YouTube.
+"""Anmeldung am eigenen Google-Konto (Client-Typ „Desktopanwendung“) – nur mit Leserecht für YouTube.
+
+Nach dem Erlauben landet der Browser auf einer leeren Seite; deren Adresse mit dem einmaligen Code kommt in die Karte.
 
 Kennung, Clientschlüssel und Token liegen im selben privaten Speicher wie der YouTube-Schlüssel und werden nie ausgegeben.
 """
@@ -6,30 +8,30 @@ Kennung, Clientschlüssel und Token liegen im selben privaten Speicher wie der Y
 from __future__ import annotations
 
 import asyncio
+import base64
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
+import hashlib
 import logging
+import secrets
 from typing import Any
+from urllib.parse import parse_qs, urlencode, urlparse
 
 import aiohttp
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 
-from .const import GOOGLE_RECHT, GOOGLE_URL
+from .const import GOOGLE_ANMELDEN, GOOGLE_RECHT, GOOGLE_URL, GOOGLE_ZURUECK
 from .quellen import QuellenFehler
 
 _LOGGER = logging.getLogger(__name__)
 
 TEXTE = {
-    "invalid_client": "Client-ID oder Clientschlüssel stimmen nicht, oder der Client hat nicht den Typ „Fernseher und "
-                      "Geräte mit begrenzter Eingabe“.",
-    "unauthorized_client": "Der Client hat nicht den Typ „Fernseher und Geräte mit begrenzter Eingabe“.",
-    "access_denied": "Der Zugriff wurde bei Google abgelehnt. Im „Personal mode“ geht nur das Google-Konto, mit dem der "
-                     "Zugang angelegt wurde.",
+    "invalid_client": "Client-ID oder Clientschlüssel stimmen nicht.",
+    "access_denied": "Der Zugriff wurde bei Google abgelehnt.",
     "client_user_mismatch": "Bitte mit dem Google-Konto anmelden, mit dem der Zugang angelegt wurde.",
     "invalid_grant": "Die Anmeldung bei Google ist abgelaufen. Bitte neu verbinden.",
-    "expired_token": "Der Code ist abgelaufen. Bitte noch einmal verbinden.",
 }
 
 
@@ -41,7 +43,7 @@ class Konto:
         self.daten: dict[str, str] = {}  # client_id, client_secret, token
         self._zugriff = ("", dt_util.utcnow())  # Zugriffstoken und wie lange es gilt
         self._sperre = asyncio.Lock()
-        self._code: dict[str, Any] | None = None
+        self._anmeldung: dict[str, str] | None = None  # begonnen, aber noch nicht abgeschlossen
         self._fehler = ""
 
     @property
@@ -50,9 +52,8 @@ class Konto:
 
     @property
     def ansicht(self) -> dict[str, Any]:
-        c = self._code
         return {"verbunden": self.verbunden, "eingetragen": bool(self.daten.get("client_id")), "fehler": self._fehler,
-                "code": {"code": c["user_code"], "adresse": c["adresse"], "bis": c["bis"].isoformat()} if c else None}
+                "anmelden": self._anmeldung["adresse"] if self._anmeldung else ""}
 
     async def _senden(self, teil: str, **felder: str) -> dict[str, Any]:
         """Antwort von Google; ``error`` steht bei Fehlern darin."""
@@ -74,62 +75,59 @@ class Konto:
     def _text(fehler: str) -> str:
         return TEXTE.get(fehler, f"Google meldet einen Fehler ({fehler}).")
 
-    async def beginnen(self, client_id: str, client_secret: str) -> dict[str, Any]:
-        """Code holen, den man bei Google eingibt. Ohne Angaben gelten die gespeicherten. Danach ``warten`` starten."""
+    def beginnen(self, client_id: str, client_secret: str) -> None:
+        """Link zur Anmeldung vorbereiten. Ohne Angaben gelten die gespeicherten."""
         kennung = client_id.strip() or self.daten.get("client_id", "")
         geheim = client_secret.strip() or ("" if client_id.strip() else self.daten.get("client_secret", ""))
         if not kennung or not geheim:
             raise QuellenFehler("Bitte Client-ID und Clientschlüssel eintragen.")
-        d = await self._senden("device/code", client_id=kennung, scope=GOOGLE_RECHT)
-        if d.get("error") or not d.get("device_code"):
-            raise QuellenFehler(self._text(str(d.get("error") or "leere Antwort")))
+        if not kennung.endswith(".apps.googleusercontent.com"):
+            raise QuellenFehler("Die Client-ID endet auf „.apps.googleusercontent.com“. Sind die Felder vertauscht?")
+        merkmal, pruefer = secrets.token_urlsafe(24), secrets.token_urlsafe(64)
+        probe = base64.urlsafe_b64encode(hashlib.sha256(pruefer.encode()).digest()).rstrip(b"=").decode()
+        adresse = f"{GOOGLE_ANMELDEN}?" + urlencode({
+            "client_id": kennung, "redirect_uri": GOOGLE_ZURUECK, "response_type": "code", "scope": GOOGLE_RECHT,
+            "access_type": "offline", "prompt": "consent", "state": merkmal, "code_challenge": probe,
+            "code_challenge_method": "S256"})
         self._fehler = ""
-        self._code = {"device_code": d["device_code"], "user_code": str(d.get("user_code") or ""), "client_id": kennung,
-                      "client_secret": geheim, "adresse": _adresse(d.get("verification_url")),
-                      "takt": max(5, int(d.get("interval") or 5)),
-                      "bis": dt_util.utcnow() + timedelta(seconds=int(d.get("expires_in") or 1800))}
+        self._anmeldung = {"client_id": kennung, "client_secret": geheim, "merkmal": merkmal, "pruefer": pruefer,
+                           "adresse": adresse}
         self._melden()
-        return self._code
 
-    async def warten(self, code: dict[str, Any]) -> bool:
-        """Nachfragen, bis der Code bei Google eingegeben ist. True: verbunden."""
-        while self._code is code:
-            await asyncio.sleep(code["takt"])
-            if self._code is not code:
-                return False  # abgebrochen oder neu begonnen
-            if dt_util.utcnow() >= code["bis"]:
-                return self._beenden(code, "expired_token")
-            try:
-                d = await self._senden("token", client_id=code["client_id"], client_secret=code["client_secret"],
-                                       device_code=code["device_code"],
-                                       grant_type="urn:ietf:params:oauth:grant-type:device_code")
-            except QuellenFehler:
-                continue  # Netz kurz weg
-            if self._code is not code:
-                return False
-            fehler = str(d.get("error") or "")
-            if fehler == "slow_down":
-                code["takt"] += 5
-            elif fehler and fehler != "authorization_pending":
-                return self._beenden(code, fehler)
-            elif d.get("refresh_token"):
-                self.daten = {"client_id": code["client_id"], "client_secret": code["client_secret"],
-                              "token": str(d["refresh_token"])}
-                self._merken(d)
-                await self._sichern()
-                self._beenden(code)
-                return True
-        return False
-
-    def _beenden(self, code: dict[str, Any], fehler: str = "") -> bool:
-        if self._code is code:
-            self._code = None
-            self._fehler = self._text(fehler) if fehler else ""
-            self._melden()
-        return False
+    async def abschliessen(self, adresse: str) -> None:
+        """Die Adresse, auf der Google am Ende landet, enthält den einmaligen Code."""
+        if not (a := self._anmeldung):
+            raise QuellenFehler("Bitte zuerst auf „Verbinden“ tippen.")
+        try:
+            fragen = parse_qs(urlparse(adresse.strip()).query)
+        except ValueError:
+            fragen = {}
+        if fehler := (fragen.get("error") or [""])[0]:
+            raise QuellenFehler(self._text(fehler))
+        code = (fragen.get("code") or [""])[0]
+        if not code:
+            raise QuellenFehler("In dieser Adresse steht kein Code. Bitte die ganze Adresse kopieren, sie beginnt mit "
+                                "„127.0.0.1“ oder „http://127.0.0.1“.")
+        if (fragen.get("state") or [""])[0] != a["merkmal"]:
+            raise QuellenFehler("Diese Adresse gehört zu einer früheren Anmeldung. Bitte den Link noch einmal öffnen.")
+        d = await self._senden("token", client_id=a["client_id"], client_secret=a["client_secret"], code=code,
+                               code_verifier=a["pruefer"], redirect_uri=GOOGLE_ZURUECK, grant_type="authorization_code")
+        if fehler := str(d.get("error") or ""):
+            raise QuellenFehler("Der Code ist abgelaufen oder schon benutzt. Bitte den Link noch einmal öffnen."
+                                if fehler == "invalid_grant" else self._text(fehler))
+        if GOOGLE_RECHT not in str(d.get("scope") or GOOGLE_RECHT).split():
+            raise QuellenFehler("Der Lesezugriff auf YouTube wurde nicht erlaubt. Bitte den Link noch einmal öffnen und "
+                                "den Haken bei YouTube setzen.")
+        if not d.get("refresh_token"):
+            raise QuellenFehler("Google hat keinen dauerhaften Zugriff geschickt. Bitte den Link noch einmal öffnen.")
+        self.daten = {"client_id": a["client_id"], "client_secret": a["client_secret"], "token": str(d["refresh_token"])}
+        self._anmeldung = None
+        self._merken(d)
+        await self._sichern()
+        self._melden()
 
     def abbrechen(self) -> None:
-        self._code = None
+        self._anmeldung = None
 
     def _merken(self, d: dict[str, Any]) -> None:
         self._zugriff = (str(d.get("access_token") or ""),
@@ -157,7 +155,7 @@ class Konto:
     async def trennen(self) -> None:
         """Zugriff bei Google widerrufen und alles vergessen."""
         token = self.daten.get("token")
-        self.daten, self._code, self._fehler, self._zugriff = {}, None, "", ("", dt_util.utcnow())
+        self.daten, self._anmeldung, self._fehler, self._zugriff = {}, None, "", ("", dt_util.utcnow())
         await self._sichern()
         self._melden()
         if token:
@@ -165,9 +163,3 @@ class Konto:
                 await self._senden("revoke", token=token)
             except QuellenFehler as err:
                 _LOGGER.warning("Der Zugriff ließ sich bei Google nicht widerrufen: %s", err)
-
-
-def _adresse(adresse: Any) -> str:
-    """Nur eine Adresse von Google selbst als Link anbieten."""
-    adresse = str(adresse or "")
-    return adresse if adresse.startswith("https://www.google.com/") else "https://www.google.com/device"

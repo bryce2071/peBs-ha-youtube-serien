@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_youtube_serien"
 NAME = "peBs YouTube-Serien"
-VERSION = "1.13.0"
+VERSION = "1.13.1"
 
 SPEICHER_SCHLUESSEL = f"{DOMAIN}.daten"
 SPEICHER_ZUGANG = f"{DOMAIN}.zugang"  # YouTube-Schlüssel – getrennt von den Daten, nie in der Ansicht
@@ -49,6 +49,8 @@ DIENSTE = (DIENST_ABSPIELEN, DIENST_AKTUALISIEREN, DIENST_ALLE_GESEHEN, DIENST_E
 
 API_URL = "https://www.googleapis.com/youtube/v3"
 GOOGLE_URL = "https://oauth2.googleapis.com"
+GOOGLE_ANMELDEN = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_ZURUECK = "http://127.0.0.1:43110"  # dort läuft nichts: Man kopiert die Adresse der leeren Seite in die Karte
 GOOGLE_RECHT = "https://www.googleapis.com/auth/youtube.readonly"  # nur lesen
 PLAYLISTS_STUNDEN = 24  # so oft werden die eigenen Playlists von selbst geholt
 AKTUALISIEREN_MINUTEN = 720  # Vorgabe; einstellbar in der Karte

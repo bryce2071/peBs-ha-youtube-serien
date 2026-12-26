@@ -197,14 +197,15 @@ def ws_playlist(hass: HomeAssistant, connection: websocket_api.ActiveConnection,
 
 @websocket_api.websocket_command({vol.Required("type"): WS_KONTO, vol.Required("aktion"): str,
                                   vol.Optional("client_id", default=""): str,
-                                  vol.Optional("client_secret", default=""): str})
+                                  vol.Optional("client_secret", default=""): str,
+                                  vol.Optional("adresse", default=""): str})
 @websocket_api.require_admin
 @websocket_api.async_response
 async def ws_konto(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     """Google-Konto. Bewusst kein Dienst: Der Clientschlüssel soll nicht im Ereignisverlauf stehen."""
     if (kern := _kern_oder_fehler(hass, connection, msg)) is None:
         return
-    if fehler := await kern.async_konto(msg["aktion"], msg["client_id"], msg["client_secret"]):
+    if fehler := await kern.async_konto(msg["aktion"], msg["client_id"], msg["client_secret"], msg["adresse"]):
         connection.send_error(msg["id"], "konto", fehler)
         return
     connection.send_result(msg["id"], kern.playlists)

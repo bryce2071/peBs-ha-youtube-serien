@@ -6,7 +6,7 @@
  * Änderungen über …/abonnieren, Aktionen über die Dienste.
  * Optionen: serie (Name oder Kennung, zeigt nur diese), titel.
  */
-const VERSION = "1.13.0";
+const VERSION = "1.13.1";
 const DOMAIN = "pebs_youtube_serien";
 const HERKUNFT = "peBs YouTube-Serien";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -2021,19 +2021,22 @@ class PebsYoutubeSerienKarte extends HTMLElement {
     return `<div class="folgen">${alle.slice(0, this._anzahl).map((v) => `<div class="folge weg-zeile"><span class="klein-bild">${v.da ? `<img src="${bild(v.id)}" alt="" loading="lazy">` : ""}</span><span class="z-text"><b>${v.da ? esc(v.titel) : "Nicht mehr verfügbares Video"}</b><small>${esc(v.kanal)}</small></span>${v.da ? `<button type="button" class="plus${schlange.has(v.id) ? " drin" : ""}" data-aktion="pl-schlange" data-folge="${esc(v.id)}" aria-label="Ans Ende der Warteschlange" title="Ans Ende der Warteschlange"><ha-icon icon="${schlange.has(v.id) ? "mdi:playlist-check" : "mdi:playlist-plus"}"></ha-icon></button>` : ""}</div>`).join("")}</div>${this._mehr(alle.length)}`;
   }
 
-  /* Anmeldung über einen Code, den man bei Google eingibt – die Karte sieht nie ein Passwort */
+  /* Anmeldung bei Google in einem eigenen Tab – die Karte sieht nie ein Passwort */
   _plVerbinden(k) {
-    if (k.code) {
-      return `<section><h3>Bei Google bestätigen</h3><ol><li>Diesen Code kopieren: <b class="code">${esc(k.code.code)}</b></li><li><a href="${esc(k.code.adresse)}" target="_blank" rel="noopener">Seite von Google öffnen</a>, Code eingeben und den Lesezugriff auf YouTube erlauben.</li><li>Hierher zurückkommen. Die Playlists erscheinen von selbst.</li></ol>
-        <p class="leise">Der Code gilt bis ${new Date(k.code.bis).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })} Uhr.</p><div class="knoepfe"><button type="button" class="knopf flach klein" data-aktion="konto-abbrechen">Abbrechen</button></div></section>`;
+    if (k.anmelden) {
+      return `<section><h3>Bei Google bestätigen</h3><ol><li><a href="${esc(k.anmelden)}" target="_blank" rel="noopener"><b>Anmeldung bei Google öffnen</b></a>, das Konto wählen und den Lesezugriff auf YouTube erlauben.</li>
+        <li>Danach kommt eine Seite wie <b>„Website nicht erreichbar“</b>. Das ist richtig so.</li><li>Oben in die Adresszeile tippen, die <b>ganze Adresse kopieren</b> (sie beginnt mit 127.0.0.1) und hier einfügen:</li></ol>
+        <div class="reihe"><input type="text" inputmode="url" autocomplete="off" data-feld="konto-adresse" data-start="" placeholder="http://127.0.0.1:43110/?…" aria-label="Kopierte Adresse"><button type="button" class="knopf klein" data-aktion="konto-fertig">Fertig</button></div>
+        <div class="knoepfe"><button type="button" class="knopf flach klein" data-aktion="konto-abbrechen">Abbrechen</button></div></section>`;
     }
     const offen = this._offen.has("konto-anleitung") || !k.eingetragen;
     return `<section><h3>Google-Konto verbinden</h3>${k.fehler ? this._hinweis("fehler", "mdi:alert-circle-outline", esc(k.fehler)) : ""}
       <p>Damit Home Assistant deine YouTube-Playlists lesen kann. Ändern oder löschen kann es damit nichts.</p>
       ${k.eingetragen ? `<div class="knoepfe"><button type="button" class="knopf" data-aktion="konto-verbinden" data-wert="alt"><ha-icon icon="mdi:link"></ha-icon><span>Neu verbinden</span></button></div>` : ""}
       <details data-offen="konto-anleitung"${offen ? " open" : ""}><summary>${k.eingetragen ? "Anderen Zugang eintragen" : "So legst du den Zugang an (etwa 5 Minuten, einmalig)"}</summary><ol>
-      <li><a href="https://console.cloud.google.com/auth/overview/personal" target="_blank" rel="noopener">„Personal mode“ bei Google öffnen</a>, mit dem Google-Konto deiner Playlists. Oben dasselbe Projekt wählen wie beim YouTube-Schlüssel.</li>
-      <li>Als Anwendungstyp <b>„Fernseher und Geräte mit begrenzter Eingabe“</b> (TVs and Limited Input devices) wählen und erstellen. Wird der Typ dort nicht angeboten: danach unter <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Clients</a> → „Client erstellen“.</li>
+      <li><a href="https://console.cloud.google.com/auth/overview/personal" target="_blank" rel="noopener">„Persönlicher Modus“ bei Google öffnen</a>, mit dem Google-Konto deiner Playlists. „Neues Projekt erstellen“ stehen lassen.</li>
+      <li>Als Anwendungstyp <b>„Desktopanwendung“</b> wählen und erstellen.</li>
+      <li><a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">YouTube Data API v3</a> öffnen, oben das neue Projekt „personal-mode-app“ auswählen und <b>Aktivieren</b> drücken.</li>
       <li>Client-ID und Clientschlüssel hier einfügen. Google zeigt den Schlüssel nur einmal.</li></ol>
       <label>Client-ID <input type="text" autocomplete="off" data-feld="client_id" data-start="" placeholder="….apps.googleusercontent.com"></label>
       <label>Clientschlüssel <input type="password" autocomplete="off" data-feld="client_secret" data-start=""></label>
@@ -2394,7 +2397,14 @@ class PebsYoutubeSerienKarte extends HTMLElement {
         if (neu && !(client_id && client_secret)) return "Bitte Client-ID und Clientschlüssel eintragen.";
         this.shadowRoot.activeElement?.blur?.();
         return this._konto("verbinden", { client_id, client_secret });
-      }, { laeuft: "Wird verbunden …", ok: "✓ Code ist da", fehler: "✗ Nicht verbunden" });
+      }, { laeuft: "Wird verbunden …", ok: "✓ Weiter bei Google", fehler: "✗ Nicht verbunden" });
+    } else if (a === "konto-fertig") {
+      this._sp.speichern(el, async () => {
+        const adresse = this._wert("konto-adresse");
+        if (!adresse) return "Bitte die kopierte Adresse einfügen.";
+        this.shadowRoot.activeElement?.blur?.();
+        return this._konto("abschliessen", { adresse });
+      }, { laeuft: "Wird verbunden …", ok: "✓ Verbunden", fehler: "✗ Nicht verbunden" });
     } else if (a === "konto-abbrechen") this._sp.speichern(el, () => this._konto("abbrechen"), { laeuft: "Wird abgebrochen …", ok: "✓ Abgebrochen", fehler: "✗ Nicht abgebrochen" });
     else if (a === "konto-trennen") {
       if (this._wegFrage !== "konto") {
@@ -2595,7 +2605,7 @@ class PebsYoutubeSerienKarte extends HTMLElement {
       .knopf.zurueck { margin-bottom: 10px; } .knopf:disabled { opacity: .45; cursor: default; }
       .bereiche { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; background: var(--wash); border-radius: 12px; padding: 4px; margin-top: 10px; } .bereiche button { display: flex; align-items: center; justify-content: center; gap: 6px; font: inherit; color: var(--ink2); background: none; border: 0; border-radius: 9px; padding: 9px 6px; cursor: pointer; } .bereiche button.an { background: var(--card-background-color, #fff); color: var(--akzent); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.18); } .bereiche ha-icon { --mdc-icon-size: 19px; }
       .z-reihe { display: flex; align-items: center; } .z-reihe .zeile { flex: 1; min-width: 0; } .plus { flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: 1px solid var(--rand); border-radius: 50%; background: none; color: var(--akzent); cursor: pointer; margin: 0 2px 0 6px; } .plus.drin { background: var(--wash); border-color: var(--akzent); }
-      .bereiche.vier { grid-template-columns: repeat(4, minmax(0, 1fr)); } #plsuche { width: 100%; margin-top: 10px; } .code { font-size: 22px; letter-spacing: 2px; user-select: all; -webkit-user-select: all; }
+      .bereiche.vier { grid-template-columns: repeat(4, minmax(0, 1fr)); } #plsuche { width: 100%; margin-top: 10px; }
       .griff { flex: none; width: 36px; align-self: stretch; min-height: 48px; display: grid; place-items: center; border: 0; background: none; color: var(--ink2); padding: 0; cursor: grab; touch-action: none; } .sreihe { background: var(--card-background-color, #fff); } .sreihe:not(.zieht) { transition: transform .15s; } .sreihe.zieht { position: relative; z-index: 3; box-shadow: 0 4px 16px rgba(0,0,0,.35); cursor: grabbing; } .weg-zeile { display: flex; align-items: center; gap: 10px; padding: 6px 0; } .weg-zeile .klein-bild { flex-basis: 80px; } .weg-zeile .knopf { flex: none; } [hidden] { display: none !important; } #listensuche { width: 100%; }
       .gewaehlt { background: color-mix(in srgb, var(--akzent) 12%, transparent); border-radius: 10px; } .gewaehlt .zeile > ha-icon { color: var(--akzent); }
       .auswahl { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; background: var(--card-background-color, #fff); border: 1px solid var(--akzent); border-radius: 14px; padding: 6px 12px; box-shadow: 0 2px 10px rgba(0,0,0,.25); } .auswahl .knoepfe { margin: 0; } #auswahl { position: sticky; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); z-index: 2; margin-top: 8px; }

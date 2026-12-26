@@ -1033,14 +1033,20 @@ class SerienKern:
                 return p
         raise ServiceValidationError("Diese Playlist gibt es nicht mehr.")
 
-    async def async_konto(self, aktion: str, client_id: str = "", client_secret: str = "") -> str:
+    async def async_konto(self, aktion: str, client_id: str = "", client_secret: str = "", adresse: str = ""
+                          ) -> str:
         """Verbinden, Playlists holen, Verbinden abbrechen oder trennen. Gibt einen Fehlertext zurück."""
         if aktion == "verbinden":
             try:
-                code = await self._konto.beginnen(client_id, client_secret)
+                self._konto.beginnen(client_id, client_secret)
             except QuellenFehler as err:
                 return str(err)
-            self.entry.async_create_background_task(self.hass, self._konto_warten(code), "pebs_youtube_serien_konto")
+        elif aktion == "abschliessen":
+            try:
+                await self._konto.abschliessen(adresse)
+            except QuellenFehler as err:
+                return str(err)
+            self.entry.async_create_background_task(self.hass, self._playlists_holen(), "pebs_youtube_serien_playlists")
         elif aktion == "abbrechen":
             self._konto.abbrechen()
             async_dispatcher_send(self.hass, SIGNAL_NEU)
@@ -1051,12 +1057,8 @@ class SerienKern:
         elif aktion == "holen":
             return await self._playlists_holen()
         else:
-            return "Aktion: verbinden, abbrechen, trennen oder holen."
+            return "Aktion: verbinden, abschliessen, abbrechen, trennen oder holen."
         return ""
-
-    async def _konto_warten(self, code: dict[str, Any]) -> None:
-        if await self._konto.warten(code):
-            await self._playlists_holen()
 
     async def _playlists_faellig(self, _jetzt: datetime | None = None) -> None:
         grenze = (dt_util.utcnow() - timedelta(hours=PLAYLISTS_STUNDEN)).isoformat(timespec="seconds")
